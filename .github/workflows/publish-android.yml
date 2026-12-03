@@ -57,6 +57,15 @@ jobs:
             exit 1
           fi
           repo_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}"
+          tag="android-${APK_VERSION}"
+          tag_args=(--target "${source_sha}")
+          if tagged_sha="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${tag}" --jq '.sha' 2>/dev/null)"; then
+            if [[ "${tagged_sha}" != "${source_sha}" ]]; then
+              echo "The existing Android tag must point to the APK source commit." >&2
+              exit 1
+            fi
+            tag_args=(--verify-tag)
+          fi
           apk_sha256="$(sha256sum "${apk}" | cut -d ' ' -f 1)"
           cat > "${RUNNER_TEMP}/release-notes.md" <<EOF
           CrossDesk Android ${APK_VERSION} for ARM64 devices, signed with this repository's Android release key.
@@ -65,6 +74,6 @@ jobs:
 
           APK SHA-256 \`${apk_sha256}\`
           EOF
-          gh release create "android-${APK_VERSION}" "${apk}" --repo "${GITHUB_REPOSITORY}" \
-            --target "${source_sha}" --title "CrossDesk Android ${APK_VERSION}" \
+          gh release create "${tag}" "${apk}" --repo "${GITHUB_REPOSITORY}" \
+            "${tag_args[@]}" --title "CrossDesk Android ${APK_VERSION}" \
             --notes-file "${RUNNER_TEMP}/release-notes.md"
