@@ -5,4 +5,9 @@ runs:
   steps:
     - name: Apply the patch to MiniRTC
       shell: bash
-      run: git -c core.autocrlf=false -C deps/submodules/minirtc apply --whitespace=nowarn "$GITHUB_WORKSPACE/.github/patches/minirtc-relay-latency.patch"
+      working-directory: deps/submodules/minirtc
+      run: |
+        # Apply to Git's LF index so Windows CRLF checkouts use the same patch.
+        git apply --cached --whitespace=nowarn "$GITHUB_WORKSPACE/.github/patches/minirtc-relay-latency.patch"
+        git diff --cached --name-only --diff-filter=ACMRT -z |
+          git -c core.autocrlf=false checkout-index --force --stdin -z
