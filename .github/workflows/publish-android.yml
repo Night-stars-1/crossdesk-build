@@ -1,0 +1,70 @@
+name: Publish signed Android APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      signed_run_id:
+        description: "Successful Sign Android Release run containing the signed APK."
+        type: string
+        required: true
+      version:
+        description: "APK version, such as v1.7.8-20261203."
+        type: string
+        required: true
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  publish:
+    name: Publish Android APK to GitHub Releases
+    runs-on: ubuntu-24.04
+    env:
+      SIGNED_RUN_ID: ${{ inputs.signed_run_id }}
+      APK_VERSION: ${{ inputs.version }}
+    steps:
+      - name: Validate signing run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [[ ! "${SIGNED_RUN_ID}" =~ ^[1-9][0-9]*$ || ! "${APK_VERSION}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9]+)?-[0-9]{8}$ ]]; then
+            echo "Provide a numeric signing run ID and an Android artifact version." >&2
+            exit 1
+          fi
+          gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${SIGNED_RUN_ID}" |
+            jq -e --arg repo "${GITHUB_REPOSITORY}" '
+              .path == ".github/workflows/sign-android.yml" and .head_repository.full_name == $repo
+              and .conclusion == "success"
+            '
+
+      - name: Download verified APK
+        uses: actions/download-artifact@v8
+        with:
+          name: crossdesk-android-arm64-${{ inputs.version }}
+          path: release
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.signed_run_id }}
+
+      - name: Create Android release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          apk="release/crossdesk-android-arm64-${APK_VERSION}.apk"
+          source_sha="$(unzip -p "${apk}" assets/SourceMetadata.json | jq -er '.revision')"
+          if [[ ! "${source_sha}" =~ ^[a-f0-9]{40}$ ]]; then
+            echo "The APK does not identify its source commit." >&2
+            exit 1
+          fi
+          repo_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}"
+          apk_sha256="$(sha256sum "${apk}" | cut -d ' ' -f 1)"
+          cat > "${RUNNER_TEMP}/release-notes.md" <<EOF
+          CrossDesk Android ${APK_VERSION} for ARM64 devices, signed with this repository's Android release key.
+
+          [Corresponding source](${repo_url}/tree/${source_sha}) · [Android build instructions](${repo_url}/blob/${source_sha}/apps/android/README.md) · [Signing run](${repo_url}/actions/runs/${SIGNED_RUN_ID})
+
+          APK SHA-256 \`${apk_sha256}\`
+          EOF
+          gh release create "android-${APK_VERSION}" "${apk}" --repo "${GITHUB_REPOSITORY}" \
+            --target "${source_sha}" --title "CrossDesk Android ${APK_VERSION}" \
+            --notes-file "${RUNNER_TEMP}/release-notes.md"
