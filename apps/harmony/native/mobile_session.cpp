@@ -3,6 +3,7 @@
 #include "audio.h"
 #include "key_mapping.h"
 #include <app_version.h>
+#include <hilog/log.h>
 #include <mobile_controller_protocol.h>
 #include <mobile_game_input.h>
 #include <mobile_device_trust.h>
@@ -11,6 +12,7 @@
 #include <mobile_video_timing.h>
 #include <display_stream_id.h>
 #include <display_resolution_preferences.h>
+#include <turn_diagnostics.h>
 #include <libyuv.h>
 #include <algorithm>
 #include <cmath>
@@ -23,6 +25,15 @@ namespace crossdesk::harmony {
 namespace {
 using json = nlohmann::json;
 using Clock = std::chrono::steady_clock;
+
+void LogTurnDiagnostic(const MiniRtcLogRecord* record, void*) {
+  const auto event = TurnDiagnosticEvent(record);
+  if (event.empty()) return;
+  const std::string text(event);
+  OH_LOG_Print(LOG_APP, record->level == MiniRtcLogWarn ? LOG_WARN : LOG_INFO,
+               0, "CrossDeskTURN", "%{public}s", text.c_str());
+}
+
 // A separate controller-only entry point. No Capture, Input, AddVideoStream,
 // host input handler or screen-recording authorization exists in this session.
 class MobileSession {
@@ -304,7 +315,7 @@ class MobileSession {
       if (server_.empty()||server_.size()>=256||server_.find('@')!=std::string::npos||port_<1||port_>65535||
           logs_.size()>=256||roots.empty()||directory_.empty()) throw std::runtime_error("Invalid configuration");
       setenv("SSL_CERT_DIR",roots.c_str(),1);
-      if (MiniRtcConfigureLogging(MiniRtcLogOff, nullptr, nullptr) != 0)
+      if (MiniRtcConfigureLogging(MiniRtcLogInfo, LogTurnDiagnostic, nullptr) != 0)
         throw std::runtime_error("Unable to configure MiniRTC logging");
       identity_context_=std::make_unique<Context>(Context{this,false,session_});
       auto p=Parameters(false); identity_=MiniRtcCreatePeer(&p); signal_started_=Clock::now();

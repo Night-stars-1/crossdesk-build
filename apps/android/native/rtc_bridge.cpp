@@ -1,10 +1,12 @@
 #include <jni.h>
 #include <filesystem>
+#include <android/log.h>
 #include <android/native_window_jni.h>
 #include <libyuv.h>
 #include <minirtc.h>
 #include <remote_action.h>
 #include <app_version.h>
+#include <turn_diagnostics.h>
 #include <stream_names.h>
 #include <display_stream_id.h>
 #include <nlohmann/json.hpp>
@@ -31,6 +33,16 @@ namespace {
 using namespace crossdesk;
 using nlohmann::json;
 JavaVM* vm = nullptr;
+
+void LogTurnDiagnostic(const MiniRtcLogRecord* record, void*) {
+  const auto event = TurnDiagnosticEvent(record);
+  if (event.empty()) return;
+  const std::string text(event);
+  __android_log_write(record->level == MiniRtcLogWarn ? ANDROID_LOG_WARN
+                                                     : ANDROID_LOG_INFO,
+                      "CrossDeskTURN", text.c_str());
+}
+
 struct Environment {
   JNIEnv* env = nullptr;
   bool attached = false;
@@ -400,9 +412,8 @@ extern "C" JNIEXPORT jlong JNICALL JNI_METHOD(nCreate)(
     // An ID-based controller starts after the identity peer has configured TLS.
     if (!controller_only && (bundle.empty() || setenv("SSL_CERT_FILE", bundle.c_str(), 1) != 0))
       throw std::runtime_error("Unable to configure Android trust bundle");
-    // MiniRTC's diagnostic log includes login identities. Keep credentials
-    // solely in Keystore-backed storage; do not persist its session logging.
-    if (MiniRtcConfigureLogging(MiniRtcLogOff, nullptr, nullptr) != 0)
+    // Keep general session logs suppressed and forward the audited TURN events.
+    if (MiniRtcConfigureLogging(MiniRtcLogInfo, LogTurnDiagnostic, nullptr) != 0)
       throw std::runtime_error("Unable to configure MiniRTC logging");
     if (controller_only) return reinterpret_cast<jlong>(s.release());
     auto params = Parameters(s.get(), false);

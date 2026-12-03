@@ -1,4 +1,5 @@
 #include "controller_diagnostics.h"
+#include "turn_diagnostics.h"
 #include <minirtc.h>
 #include <spdlog/details/log_msg.h>
 #include <spdlog/sinks/rotating_file_sink.h>
@@ -12,6 +13,8 @@ namespace {
 // Signaling errors and SDP can contain credentials. Only audited transport
 // events reach this sink; arbitrary MiniRTC messages remain suppressed.
 std::string DiagnosticEvent(const MiniRtcLogRecord &message) {
+  if (const auto event = TurnDiagnosticEvent(&message); !event.empty())
+    return std::string(event);
   std::string_view source = message.source_file ? message.source_file : "";
   const auto slash = source.find_last_of("/\\");
   if (slash != std::string_view::npos)
