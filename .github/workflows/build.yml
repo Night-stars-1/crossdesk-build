@@ -35,6 +35,10 @@ on:
         description: "Publish all platforms to GitHub Releases after a successful build."
         type: boolean
         default: false
+      rtt_diagnostics:
+        description: "Build the diagnostic edition with up to 12 seconds for ICE RTT checks."
+        type: boolean
+        default: false
 
 permissions:
   actions: read
@@ -63,8 +67,13 @@ jobs:
         env:
           PATCH_NUMBER: ${{ inputs.patch || '0' }}
           PUBLISH_RELEASE: ${{ github.repository == 'Night-stars-1/crossdesk-build' && inputs.publish_release }}
+          RTT_DIAGNOSTICS: ${{ inputs.rtt_diagnostics }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
+          if [[ "${PUBLISH_RELEASE}" == true && "${RTT_DIAGNOSTICS}" == true ]]; then
+            echo "::error::RTT diagnostic packages are distributed as Actions artifacts."
+            exit 1
+          fi
           if [[ "${PUBLISH_RELEASE}" == true && ( "${GITHUB_REF_TYPE}" != branch || "${GITHUB_REF_NAME}" != "${DEFAULT_BRANCH}" || -n "${CROSSDESK_DESKTOP_VERSION}" ) ]]; then
             echo "::error::Run a manual release on the default branch with the version from source."
             exit 1
@@ -646,6 +655,7 @@ jobs:
     name: Publish all platforms to GitHub Releases
     if: >-
       github.repository == 'Night-stars-1/crossdesk-build' &&
+      !inputs.rtt_diagnostics &&
       (startsWith(github.ref, 'refs/tags/v') ||
        (github.event_name == 'workflow_dispatch' && inputs.publish_release &&
         github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch))

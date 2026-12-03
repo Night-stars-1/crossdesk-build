@@ -1,13 +1,18 @@
-name: Apply MiniRTC relay latency patch
-description: Apply the CrossDesk relay selection changes to the pinned MiniRTC submodule.
+name: Apply MiniRTC ICE latency patch
+description: Apply the CrossDesk path selection changes to the pinned MiniRTC submodule.
 runs:
   using: composite
   steps:
     - name: Apply the patch to MiniRTC
       shell: bash
       working-directory: deps/submodules/minirtc
+      env:
+        RTT_DIAGNOSTICS: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.rtt_diagnostics == 'true' }}
       run: |
         # Apply to Git's LF index so Windows CRLF checkouts use the same patch.
         git apply --cached --whitespace=nowarn "$GITHUB_WORKSPACE/.github/patches/minirtc-relay-latency.patch"
         git diff --cached --name-only --diff-filter=ACMRT -z |
           git -c core.autocrlf=false checkout-index --force --stdin -z
+        if [[ "${RTT_DIAGNOSTICS}" == true ]]; then
+          echo "CROSSDESK_RTT_DIAGNOSTICS_BUILD=1" >> "${GITHUB_ENV}"
+        fi
