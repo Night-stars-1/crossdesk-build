@@ -72,6 +72,9 @@ jobs:
     name: Sign Android release
     needs: [prepare, build-android]
     if: needs.prepare.outputs.platform == 'android'
+    permissions:
+      actions: read
+      contents: read
     uses: ./.github/workflows/sign-android.yml
     with:
       version: ${{ needs.build-android.outputs.version }}

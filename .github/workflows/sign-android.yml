@@ -19,11 +19,20 @@ on:
   workflow_dispatch:
     inputs:
       source_tag:
-        description: "Existing Android release to sign without rebuilding, for example android-v1.7.3-1-20261026."
-        required: true
+        description: "Existing Android release tag to sign."
+        required: false
+        type: string
+      source_run_id:
+        description: "Actions run ID containing the unsigned Android APK."
+        required: false
+        type: string
+      version:
+        description: "Artifact version for source_run_id, such as v1.7.8-20261203."
+        required: false
         type: string
 
 permissions:
+  actions: read
   contents: read
 
 jobs:
@@ -34,6 +43,7 @@ jobs:
     env:
       VERSION: ${{ inputs.version }}
       SOURCE_TAG: ${{ inputs.source_tag }}
+      SOURCE_RUN_ID: ${{ inputs.source_run_id }}
     steps:
       - name: Validate signing configuration
         shell: python
@@ -57,28 +67,48 @@ jobs:
           import datetime
           import os
           import re
-          version = os.environ["VERSION"]
-          if os.environ["GITHUB_EVENT_NAME"] == "workflow_dispatch" and not version:
-              tag = os.environ["SOURCE_TAG"]
-              if not tag.startswith("android-v"):
+          version = os.environ.get("VERSION", "")
+          tag = os.environ.get("SOURCE_TAG", "")
+          run_id = os.environ.get("SOURCE_RUN_ID", "")
+          if run_id:
+              if tag or not version or not re.fullmatch(r"[1-9][0-9]*", run_id):
+                  raise ValueError("Provide a numeric source_run_id and version, or a source_tag")
+              source = "previous_run"
+          elif tag:
+              if version or not tag.startswith("android-v"):
                   raise ValueError("Use an existing android-v<app-version>[-<patch>]-YYYYMMDD release")
               version = tag.removeprefix("android-")
+              source = "release"
+          else:
+              if not version:
+                  raise ValueError("Provide source_tag or source_run_id and version")
+              source = "current_run"
           match = re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9]+)?-([0-9]{8})", version)
           if not match:
               raise ValueError("Invalid Android artifact version; expected v<app-version>[-<patch>]-YYYYMMDD")
           datetime.datetime.strptime(match[1], "%Y%m%d")
           with open(os.environ["GITHUB_OUTPUT"], "a") as stream:
               stream.write(f"version={version}\n")
+              stream.write(f"source={source}\n")
 
       - name: Download unsigned build artifact
-        if: github.event_name != 'workflow_dispatch' || inputs.version != ''
+        if: steps.version.outputs.source == 'current_run'
         uses: actions/download-artifact@v8
         with:
           name: crossdesk-android-arm64-unsigned-${{ steps.version.outputs.version }}
           path: unsigned
 
+      - name: Download unsigned APK from an earlier Actions run
+        if: steps.version.outputs.source == 'previous_run'
+        uses: actions/download-artifact@v8
+        with:
+          name: crossdesk-android-arm64-unsigned-${{ steps.version.outputs.version }}
+          path: unsigned
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.source_run_id }}
+
       - name: Download unsigned APK from existing release
-        if: github.event_name == 'workflow_dispatch' && inputs.version == ''
+        if: steps.version.outputs.source == 'release'
         env:
           GH_TOKEN: ${{ github.token }}
           APK_VERSION: ${{ steps.version.outputs.version }}
@@ -146,8 +176,9 @@ jobs:
       - name: Summarize signing
         env:
           APK_VERSION: ${{ steps.version.outputs.version }}
+          APK_SOURCE: ${{ steps.version.outputs.source }}
         run: |
           echo "Android ${APK_VERSION}: Release APK signed with the fixed publishing key; APK signature and 16 KB ZIP alignment verified." >> "${GITHUB_STEP_SUMMARY}"
-          if [[ "${GITHUB_EVENT_NAME}" == "workflow_dispatch" && -z "${VERSION}" ]]; then
-            echo "Signed an existing release without rebuilding. Download the signed Actions artifact to publish it." >> "${GITHUB_STEP_SUMMARY}"
+          if [[ "${APK_SOURCE}" != "current_run" ]]; then
+            echo "Signed an existing APK without rebuilding." >> "${GITHUB_STEP_SUMMARY}"
           fi
