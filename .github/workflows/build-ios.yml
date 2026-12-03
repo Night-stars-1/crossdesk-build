@@ -113,6 +113,8 @@ jobs:
           submodules: recursive
           persist-credentials: false
 
+      - uses: ./.github/actions/apply-minirtc-patch
+
       - name: Select corresponding source tag
         shell: bash
         run: |

@@ -132,6 +132,8 @@ jobs:
         with:
           submodules: recursive
 
+      - uses: ./.github/actions/apply-minirtc-patch
+
       - name: Ensure minimum Xmake version
         uses: ./.github/actions/ensure-xmake
         with:
@@ -295,6 +297,8 @@ jobs:
       - name: Initialize submodules
         run: git submodule update --init --recursive
 
+      - uses: ./.github/actions/apply-minirtc-patch
+
       - name: Ensure minimum Xmake version
         uses: ./.github/actions/ensure-xmake
         with:
@@ -411,6 +415,12 @@ jobs:
     permissions:
       contents: read
 
+  build-harmony:
+    name: Build HarmonyOS
+    uses: ./.github/workflows/build-harmony.yml
+    permissions:
+      contents: read
+
   # Windows
   build-windows-x64:
     name: Build on Windows x64
@@ -433,6 +443,8 @@ jobs:
 
       - name: Initialize submodules
         run: git submodule update --init --recursive
+
+      - uses: ./.github/actions/apply-minirtc-patch
 
       - name: Ensure minimum Xmake version
         uses: ./.github/actions/ensure-xmake

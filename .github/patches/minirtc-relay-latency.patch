@@ -1,0 +1,274 @@
+diff --git a/src/ice/ice_agent.cpp b/src/ice/ice_agent.cpp
+index e2c71db..35c0715 100644
+--- a/src/ice/ice_agent.cpp
++++ b/src/ice/ice_agent.cpp
+@@ -450,17 +450,36 @@ int IceAgent::CreateIceAgent(nice_cb_state_changed_t on_state_changed,
+     }
+ 
+     if (IsTurnEnabled(turn_mode_)) {
+-      bool relay_registered = false;
+-      for (const auto& server :
+-           ResolveTurnServerEndpoints(ice_config_, turn_mode_)) {
++      const auto turn_endpoints =
++          ResolveTurnServerEndpoints(ice_config_, turn_mode_);
++      const IceServerEndpoint* first_relay = nullptr;
++      bool multiple_relays = false;
++      for (const auto& server : turn_endpoints) {
+         const auto type =
+             server.tcp ? NICE_RELAY_TYPE_TURN_TCP : NICE_RELAY_TYPE_TURN_UDP;
+-        relay_registered |=
+-            AddTurnRelay(agent, stream_id_, server.host, server.port,
+-                         server.username, server.password, type);
++        if (!AddTurnRelay(agent, stream_id_, server.host, server.port,
++                          server.username, server.password, type))
++          continue;
++        if (!first_relay) {
++          first_relay = &server;
++        } else if (server.host != first_relay->host ||
++                   server.port != first_relay->port) {
++          multiple_relays = true;
++        }
++      }
++
++      if (multiple_relays) {
++        constexpr guint kRelayLatencyWindowMs = 750;
++        if (g_object_class_find_property(G_OBJECT_GET_CLASS(agent),
++                                         "relay-latency-window")) {
++          g_object_set(agent, "relay-latency-window", kRelayLatencyWindowMs,
++                       nullptr);
++        } else {
++          LOG_WARN("libnice lacks relay RTT comparison; rebuild dependencies");
++        }
+       }
+ 
+-      if (!relay_registered || !ice_config_.Fresh()) {
++      if (!first_relay || !ice_config_.Fresh()) {
+         LOG_WARN("No TURN endpoint could be registered from signaling configuration");
+         if (IsTurnForced(turn_mode_) || !ice_config_.Fresh()) {
+           init_failed_.store(true);
+diff --git a/thirdparty/libnice/patches/.gitattributes b/thirdparty/libnice/patches/.gitattributes
+index 44377ab..884878b 100644
+--- a/thirdparty/libnice/patches/.gitattributes
++++ b/thirdparty/libnice/patches/.gitattributes
+@@ -1,2 +1,3 @@
+ # Unified diff context must retain upstream whitespace for exact application.
+ *.patch -whitespace
++relay_latency_0.1.24.patch text eol=lf
+diff --git a/thirdparty/libnice/patches/relay_latency_0.1.24.patch b/thirdparty/libnice/patches/relay_latency_0.1.24.patch
+new file mode 100644
+index 0000000..e796b05
+--- /dev/null
++++ b/thirdparty/libnice/patches/relay_latency_0.1.24.patch
+@@ -0,0 +1,198 @@
++diff --git a/agent/agent-priv.h b/agent/agent-priv.h
++index 46a7155..35b7f76 100644
++--- a/agent/agent-priv.h
+++++ b/agent/agent-priv.h
++@@ -159,6 +159,7 @@ struct _NiceAgent
++   guint stun_reliable_timeout;    /* property: stun reliable timeout */
++   NiceNominationMode nomination_mode; /* property: Nomination mode */
++   guint64 punch_next_id; /* handles never reused across stream restart */
+++  guint relay_latency_window; /* relay RTT comparison window, milliseconds */
++   guint relay_upgrade_timeout; /* negotiated MiniRTC extension, milliseconds */
++   gboolean support_renomination;  /* property: support RENOMINATION STUN attribute */
++   guint idle_timeout;             /* property: conncheck timeout before stop */
++diff --git a/agent/agent.c b/agent/agent.c
++index 853ba73..91dda1b 100644
++--- a/agent/agent.c
+++++ b/agent/agent.c
++@@ -132,6 +132,7 @@ enum
++   PROP_NOMINATION_MODE,
++   PROP_ICE_TRICKLE,
++   PROP_SUPPORT_RENOMINATION,
+++  PROP_RELAY_LATENCY_WINDOW,
++   PROP_RELAY_UPGRADE_TIMEOUT,
++   PROP_IDLE_TIMEOUT,
++   PROP_CONSENT_FRESHNESS,
++@@ -546,6 +547,11 @@ nice_agent_class_init (NiceAgentClass *klass)
++       NULL, NULL, NULL, G_TYPE_NONE, 4,
++       NICE_TYPE_CANDIDATE, G_TYPE_STRING, G_TYPE_UINT, G_TYPE_UINT);
++ 
+++  g_object_class_install_property (gobject_class, PROP_RELAY_LATENCY_WINDOW,
+++      g_param_spec_uint ("relay-latency-window", "Relay latency window",
+++          "Maximum relay RTT comparison window after the first successful check, in ms",
+++          0, 5000, 0, G_PARAM_READWRITE));
+++
++   /* MiniRTC extension. Enable only after both peers explicitly negotiate
++    * repeated regular nomination of higher-priority direct pairs. */
++   g_object_class_install_property (gobject_class, PROP_RELAY_UPGRADE_TIMEOUT,
++@@ -1533,6 +1539,10 @@ nice_agent_get_property (
++       g_value_set_enum (value, agent->nomination_mode);
++       break;
++ 
+++    case PROP_RELAY_LATENCY_WINDOW:
+++      g_value_set_uint (value, agent->relay_latency_window);
+++      break;
+++
++     case PROP_RELAY_UPGRADE_TIMEOUT:
++       g_value_set_uint (value, agent->relay_upgrade_timeout);
++       break;
++@@ -1797,6 +1807,10 @@ nice_agent_set_property (
++       agent->nomination_mode = g_value_get_enum (value);
++       break;
++ 
+++    case PROP_RELAY_LATENCY_WINDOW:
+++      agent->relay_latency_window = g_value_get_uint (value);
+++      break;
+++
++     case PROP_RELAY_UPGRADE_TIMEOUT:
++       agent->relay_upgrade_timeout = g_value_get_uint (value);
++       break;
++diff --git a/agent/conncheck.c b/agent/conncheck.c
++index 7ee97d5..8cc3e88 100644
++--- a/agent/conncheck.c
+++++ b/agent/conncheck.c
++@@ -685,6 +685,7 @@ timer_return_timeout:
++                 stun->timer.retransmissions, stun->timer.max_retransmissions,
++                 stun->timer.delay - timeout, stun->timer.delay);
++ 
+++            stun->sent_at = 0;
++             agent_socket_send (p->sockptr, &p->remote->addr,
++                 stun_message_length (&stun->message),
++                 (gchar *)stun->buffer);
++@@ -932,6 +933,41 @@ priv_conn_check_tick_relay_upgrade (NiceAgent *agent, NiceStream *stream)
++   return keep_timer_going;
++ }
++ 
+++static gboolean
+++priv_pair_uses_relay (const CandidateCheckPair *pair)
+++{
+++  return pair->local->type == NICE_CANDIDATE_TYPE_RELAYED ||
+++      pair->remote->type == NICE_CANDIDATE_TYPE_RELAYED;
+++}
+++
+++/* Compare completed end-to-end checks, including one-sided and two-sided
+++ * relays. The list remains in ICE priority order to break ties. */
+++static CandidateCheckPair *
+++priv_lowest_rtt_relay (NiceStream *stream, NiceComponent *component,
+++    CandidateCheckPair *preferred, gint64 *first_valid_at)
+++{
+++  CandidateCheckPair *best = NULL;
+++  GSList *item;
+++
+++  for (item = stream->conncheck_list; item; item = item->next) {
+++    CandidateCheckPair *pair = item->data;
+++
+++    if (pair->component_id != component->id || !pair->valid ||
+++        !priv_pair_uses_relay (pair) || pair->relay_valid_at == 0)
+++      continue;
+++
+++    if (*first_valid_at == 0 || pair->relay_valid_at < *first_valid_at)
+++      *first_valid_at = pair->relay_valid_at;
+++    if (pair->relay_rtt_us > 0 &&
+++        (best == NULL || pair->relay_rtt_us < best->relay_rtt_us))
+++      best = pair;
+++  }
+++
+++  if (best == NULL)
+++    return preferred;
+++  return best->succeeded_pair ? best->succeeded_pair : best;
+++}
+++
++ static gboolean
++ priv_conn_check_tick_stream_nominate (NiceAgent *agent, NiceStream *stream)
++ {
++@@ -1213,6 +1249,28 @@ priv_conn_check_tick_stream_nominate (NiceAgent *agent, NiceStream *stream)
++                 "no more pairs to check", agent);
++           }
++ 
+++          if (agent->relay_latency_window && first_nomination &&
+++              stream->n_components == 1 && priv_pair_uses_relay (this_component_pair)) {
+++            gint64 first_valid_at = 0;
+++            CandidateCheckPair *best_relay = priv_lowest_rtt_relay (stream,
+++                component, this_component_pair, &first_valid_at);
+++            gboolean more_checks_possible = p_waiting || p_inprogress ||
+++                p_frozen || stream->gathering ||
+++                (agent->use_ice_trickle && !stream->peer_gathering_done);
+++
+++            if (more_checks_possible && first_valid_at > 0 &&
+++                g_get_monotonic_time () - first_valid_at <
+++                    (gint64) agent->relay_latency_window * 1000) {
+++              keep_timer_going = TRUE;
+++              continue;
+++            }
+++
+++            if (first_valid_at > 0) {
+++              this_component_pair = best_relay;
+++              stopping_criterion = TRUE;
+++            }
+++          }
+++
++           if (!stopping_criterion)
++             continue;
++ 
++@@ -3286,6 +3344,8 @@ int conn_check_send (NiceAgent *agent, CandidateCheckPair *pair)
++     }
++   }
++   /* send the conncheck */
+++  if (agent->relay_latency_window && !cand_use)
+++    stun->sent_at = g_get_monotonic_time ();
++   if (agent_socket_send (pair->sockptr, &pair->remote->addr,
++       buffer_len, (gchar *)stun->buffer) < 0) {
++     if (cand_use)
++@@ -3889,6 +3949,7 @@ static gboolean priv_map_reply_to_conn_check_request (NiceAgent *agent, NiceStre
++ 	/* case: found a matching connectivity check request */
++ 
++ 	CandidateCheckPair *ok_pair = NULL;
+++        gint64 sent_at = stun->sent_at;
++ 
++ 	nice_debug ("Agent %p : pair %p MATCHED.", agent, p);
++ 	priv_remove_stun_transaction (p, stun, component);
++@@ -3962,6 +4023,18 @@ static gboolean priv_map_reply_to_conn_check_request (NiceAgent *agent, NiceStre
++ 	if (!ok_pair)
++ 	  ok_pair = p;
++ 
+++        if (agent->relay_latency_window && ok_pair->valid &&
+++            priv_pair_uses_relay (ok_pair)) {
+++          gint64 now = g_get_monotonic_time ();
+++          if (ok_pair->relay_valid_at == 0)
+++            ok_pair->relay_valid_at = now;
+++          if (sent_at > 0) {
+++            gint64 rtt_us = MAX (now - sent_at, 1);
+++            if (ok_pair->relay_rtt_us == 0 || rtt_us < ok_pair->relay_rtt_us)
+++              ok_pair->relay_rtt_us = rtt_us;
+++          }
+++        }
+++
++ 	/* step: updating nominated flag (ICE 7.1.2.2.4 "Updating the
++ 	   Nominated Flag" (ID-19) */
++ 	if (NICE_AGENT_IS_COMPATIBLE_WITH_RFC5245_OR_OC2007R2 (agent)) {
++diff --git a/agent/conncheck.h b/agent/conncheck.h
++index fca25eb..fd4d89f 100644
++--- a/agent/conncheck.h
+++++ b/agent/conncheck.h
++@@ -81,6 +81,7 @@ typedef struct _StunTransaction StunTransaction;
++ struct _StunTransaction
++ {
++   gint64 next_tick;       /* next tick timestamp */
+++  gint64 sent_at;         /* zero once retransmitted */
++   StunTimer timer;
++   uint8_t buffer[STUN_MAX_MESSAGE_SIZE_IPV6];
++   StunMessage message;
++@@ -98,6 +99,8 @@ struct _CandidateCheckPair
++   gboolean nominated;
++   gboolean valid;
++   guint upgrade_events; /* diagnostics already reported for this pair */
+++  gint64 relay_valid_at;
+++  gint64 relay_rtt_us;
++   gboolean use_candidate_on_next_check;
++   gboolean mark_nominated_on_response_arrival;
++   gboolean retransmit;  /* if the first stun request must be retransmitted */
+diff --git a/thirdparty/libnice/xmake.lua b/thirdparty/libnice/xmake.lua
+index a1106e8..282557d 100644
+--- a/thirdparty/libnice/xmake.lua
++++ b/thirdparty/libnice/xmake.lua
+@@ -25,6 +25,9 @@ package("libnice")
+             "d1db779e29c029209720905a21f1c397b1cd14455fa1f846a9eea416773d1b18")
+         add_configs("desktop_wired_preference", {description = "Prefer Ethernet for direct ICE candidates", default = true, type = "boolean", readonly = true})
+     end
++    add_patches("0.1.24", path.join(os.scriptdir(), "patches", "relay_latency_0.1.24.patch"),
++        "e99bbef03b0e7171c721d58b645764f0f47d0ea619cc9b7aa3e1a2728e284867")
++    add_configs("relay_latency", {description = "Compare TURN paths by ICE round-trip time", default = true, type = "boolean", readonly = true})
+     if is_plat("macosx") then
+         add_frameworks("SystemConfiguration", "CoreFoundation")
+     end

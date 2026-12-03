@@ -1,0 +1,8 @@
+name: Apply MiniRTC relay latency patch
+description: Apply the CrossDesk relay selection changes to the pinned MiniRTC submodule.
+runs:
+  using: composite
+  steps:
+    - name: Apply the patch to MiniRTC
+      shell: bash
+      run: git -c core.autocrlf=false -C deps/submodules/minirtc apply --whitespace=nowarn "$GITHUB_WORKSPACE/.github/patches/minirtc-relay-latency.patch"

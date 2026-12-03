@@ -45,6 +45,7 @@ jobs:
       - uses: actions/checkout@v5
         with:
           submodules: recursive
+      - uses: ./.github/actions/apply-minirtc-patch
       - uses: actions/setup-node@v6
         with:
           node-version: 22

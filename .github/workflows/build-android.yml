@@ -63,6 +63,8 @@ jobs:
           submodules: recursive
           persist-credentials: false
 
+      - uses: ./.github/actions/apply-minirtc-patch
+
       - name: Set up Java
         uses: actions/setup-java@v5
         with:
