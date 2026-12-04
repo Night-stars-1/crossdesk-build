@@ -552,7 +552,8 @@ jobs:
       - name: Install sccache as clang-cl
         run: |
           # Xmake's own compile cache skips clang-cl. sccache under the name
-          # clang-cl.exe forwards to the real compiler found later on PATH.
+          # clang-cl.exe forwards to the real compiler. Xmake resolves clang-cl
+          # through the Visual Studio environment, so pass the wrapper as --cc.
           $archive = "$env:RUNNER_TEMP\sccache.zip"
           Invoke-WebRequest "https://github.com/mozilla/sccache/releases/download/$env:SCCACHE_VERSION/sccache-$env:SCCACHE_VERSION-x86_64-pc-windows-msvc.zip" -OutFile $archive
           if ((Get-FileHash $archive -Algorithm SHA256).Hash -ne $env:SCCACHE_SHA256) { throw "sccache checksum mismatch" }
@@ -561,7 +562,7 @@ jobs:
           $wrapper = New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\sccache-clang-cl"
           Copy-Item $exe.FullName (Join-Path $wrapper "clang-cl.exe")
           "SCCACHE_EXE=$($exe.FullName)" >> $env:GITHUB_ENV
-          $wrapper.FullName >> $env:GITHUB_PATH
+          "SCCACHE_CLANG_CL=$(Join-Path $wrapper 'clang-cl.exe')" >> $env:GITHUB_ENV
 
       - name: Ensure minimum Xmake version
         uses: ./.github/actions/ensure-xmake
@@ -627,13 +628,14 @@ jobs:
           # unchanged; packages must not inherit it, which would rebuild all of
           # them. Xmake's compile cache does not support clang-cl or cl.exe.
           xmake f --CROSSDESK_VERSION=${{ env.VERSION_NUM }} --USE_CUDA=true --CROSSDESK_PORTABLE=$env:PORTABLE `
-            --toolchain=clang-cl --ld=lld-link --sh=lld-link `
-            --policies=package.inherit_external_configs:n -y
+            --toolchain=clang-cl --cc=$env:SCCACHE_CLANG_CL --cxx=$env:SCCACHE_CLANG_CL `
+            --ld=lld-link --sh=lld-link --policies=package.inherit_external_configs:n -y
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           xmake b -vy crossdesk
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          & $env:SCCACHE_EXE --show-stats
+          # Stopping flushes the cache before upload and prints the hit rate.
           & $env:SCCACHE_EXE --stop-server
+          exit 0
 
       - name: Save Xmake packages
         uses: ./.github/actions/fingerprint-cache/save
