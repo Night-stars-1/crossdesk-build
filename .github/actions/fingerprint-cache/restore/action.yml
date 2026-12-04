@@ -13,11 +13,6 @@ inputs:
   depth:
     description: Directory depth of one immutable cache entry below path.
     required: true
-  fallback-prefix:
-    description: >-
-      Older key prefix restored while no entry exists under key-prefix, such
-      as the previous run-id keyed cache. Remove once the new key is populated.
-    default: ""
   archive:
     description: >-
       Directory for a tar archive holding only entries added on top of those
@@ -52,9 +47,7 @@ runs:
       with:
         path: ${{ inputs.archive != '' && format('{0}/entries.tar', inputs.archive) || inputs.path }}
         key: ${{ inputs.key-prefix }}
-        restore-keys: |
-          ${{ inputs.key-prefix }}-
-          ${{ inputs.fallback-prefix }}
+        restore-keys: ${{ inputs.key-prefix }}-
 
     - name: Unpack restored entries
       if: inputs.archive != '' && steps.restore.outputs.cache-matched-key != ''

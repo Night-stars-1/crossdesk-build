@@ -362,7 +362,6 @@ jobs:
           key-prefix: ${{ env.XMAKE_PACKAGES_KEY }}
           path: ~/.xmake/packages
           depth: 4
-          fallback-prefix: ${{ runner.os }}-xmake-deps-${{ matrix.cache-key }}-
 
       - name: Restore compile cache
         id: compile-cache
@@ -526,8 +525,6 @@ jobs:
       VERSION_NUM: ${{ needs.prepare-version.outputs.version }}
       XMAKE_GLOBALDIR: D:\xmake_global
       XMAKE_PACKAGES_KEY: windows-x64-xmake-packages-v1
-      COMPILE_CACHE_KEY: windows-x64-${{ matrix.edition }}-compile-v1-${{ needs.prepare-version.outputs.compile_cache_epoch }}
-      COMPILE_CACHE_DIR: D:\crossdesk-compile-cache
     steps:
       - name: Checkout code
         uses: actions/checkout@v5
@@ -544,15 +541,6 @@ jobs:
           key-prefix: ${{ env.XMAKE_PACKAGES_KEY }}
           path: D:\xmake_global\.xmake\packages
           depth: 4
-          fallback-prefix: ${{ runner.os }}-xmake-deps-intel-
-
-      - name: Restore compile cache
-        id: compile-cache
-        uses: ./.github/actions/fingerprint-cache/restore
-        with:
-          key-prefix: ${{ env.COMPILE_CACHE_KEY }}
-          path: ${{ env.COMPILE_CACHE_DIR }}
-          depth: 2
 
       - name: Ensure minimum Xmake version
         uses: ./.github/actions/ensure-xmake
@@ -616,10 +604,10 @@ jobs:
         run: |
           # clang-cl keeps the MSVC ABI, so the MSVC-built packages link
           # unchanged; packages must not inherit it, which would rebuild all of
-          # them. Unlike cl.exe, its fast preprocessor makes the compile cache pay.
+          # them. Xmake's compile cache does not support clang-cl or cl.exe.
           xmake f --CROSSDESK_VERSION=${{ env.VERSION_NUM }} --USE_CUDA=true --CROSSDESK_PORTABLE=$env:PORTABLE `
             --toolchain=clang-cl --ld=lld-link --sh=lld-link `
-            --policies=build.ccache,package.inherit_external_configs:n --ccachedir=$env:COMPILE_CACHE_DIR -y
+            --policies=package.inherit_external_configs:n -y
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           xmake b -vy crossdesk
 
@@ -630,14 +618,6 @@ jobs:
           path: D:\xmake_global\.xmake\packages
           depth: 4
           matched-key: ${{ steps.xmake-packages.outputs.matched-key }}
-
-      - name: Save compile cache
-        uses: ./.github/actions/fingerprint-cache/save
-        with:
-          key-prefix: ${{ env.COMPILE_CACHE_KEY }}
-          path: ${{ env.COMPILE_CACHE_DIR }}
-          depth: 2
-          matched-key: ${{ steps.compile-cache.outputs.matched-key }}
 
       - name: Package
         if: matrix.edition == 'installer'
