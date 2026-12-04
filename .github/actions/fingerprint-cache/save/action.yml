@@ -1,0 +1,82 @@
+name: Save fingerprinted cache
+description: >-
+  Save a cache under a key derived from the names of its entries. Entries must
+  be immutable once written, such as Xmake package build directories or
+  content-addressed object files. Nothing is uploaded when the restored entry
+  already holds the same set.
+
+inputs:
+  key-prefix:
+    description: Cache key prefix used by ../restore.
+    required: true
+  path:
+    description: Cached directory, as passed to ../restore.
+    required: true
+  depth:
+    description: Same value as passed to ../restore.
+    required: true
+  matched-key:
+    description: The matched-key output of ../restore.
+    default: ""
+  archive:
+    description: Same value as passed to ../restore.
+    default: ""
+
+runs:
+  using: composite
+  steps:
+    - name: Fingerprint cache entries
+      id: fingerprint
+      shell: bash
+      env:
+        CACHE_DIR: ${{ inputs.path }}
+        DEPTH: ${{ inputs.depth }}
+        ARCHIVE_DIR: ${{ inputs.archive }}
+        KEY_PREFIX: ${{ inputs.key-prefix }}
+        MATCHED_KEY: ${{ inputs.matched-key }}
+      run: |
+        CACHE_DIR="${CACHE_DIR/#\~/$HOME}"
+        if command -v cygpath >/dev/null; then CACHE_DIR="$(cygpath -u "$CACHE_DIR")"; fi
+        if command -v sha256sum >/dev/null; then hash=(sha256sum); else hash=(shasum -a 256); fi
+        state="$RUNNER_TEMP/fingerprint-cache-$(printf %s "$KEY_PREFIX" | cksum | cut -d' ' -f1)"
+
+        if [[ ! -d "$CACHE_DIR" ]]; then
+          echo "Nothing to cache: $CACHE_DIR does not exist."
+          exit 0
+        fi
+        cd "$CACHE_DIR"
+        find . -mindepth "$DEPTH" -maxdepth "$DEPTH" | LC_ALL=C sort > "$state.current"
+        if [[ -n "$ARCHIVE_DIR" ]]; then
+          LC_ALL=C comm -13 "$state.baseline" "$state.current" > "$state.saved"
+        else
+          cp "$state.current" "$state.saved"
+        fi
+        if [[ ! -s "$state.saved" ]]; then
+          echo "No entries beyond the preexisting set; nothing to cache."
+          exit 0
+        fi
+        key="${KEY_PREFIX}-$("${hash[@]}" < "$state.saved" | cut -c1-16)"
+        echo "$(wc -l < "$state.saved") entries, key ${key}"
+        if [[ "$MATCHED_KEY" == "$key" ]]; then
+          echo "The restored cache already holds these entries; skipping upload."
+          exit 0
+        fi
+        if [[ -n "$ARCHIVE_DIR" ]]; then
+          mkdir -p "$ARCHIVE_DIR"
+          tar -cf "$ARCHIVE_DIR/entries.tar" -T "$state.saved"
+        fi
+        echo "key=${key}" >> "$GITHUB_OUTPUT"
+
+    - name: Save cache
+      if: steps.fingerprint.outputs.key != ''
+      uses: actions/cache/save@v5
+      with:
+        path: ${{ inputs.archive != '' && format('{0}/entries.tar', inputs.archive) || inputs.path }}
+        key: ${{ steps.fingerprint.outputs.key }}
+
+    - name: Remove cache archive
+      if: always() && inputs.archive != ''
+      shell: bash
+      env:
+        ARCHIVE_DIR: ${{ inputs.archive }}
+      run: rm -rf "$ARCHIVE_DIR"

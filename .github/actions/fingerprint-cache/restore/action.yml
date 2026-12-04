@@ -1,0 +1,67 @@
+name: Restore fingerprinted cache
+description: >-
+  Restore the newest cache entry saved under a key prefix. Pair with ../save,
+  which uploads a new entry only when the set of cached entries changed.
+
+inputs:
+  key-prefix:
+    description: Cache key prefix. Use a different prefix for each cache in a job.
+    required: true
+  path:
+    description: Cached directory.
+    required: true
+  depth:
+    description: Directory depth of one immutable cache entry below path.
+    required: true
+  fallback-prefix:
+    description: >-
+      Older key prefix restored while no entry exists under key-prefix, such
+      as the previous run-id keyed cache. Remove once the new key is populated.
+    default: ""
+  archive:
+    description: >-
+      Directory for a tar archive holding only entries added on top of those
+      present before restore, such as packages baked into a container image.
+      Leave empty to cache the whole directory.
+    default: ""
+
+outputs:
+  matched-key:
+    description: Key of the restored cache entry, empty when nothing was restored.
+    value: ${{ steps.restore.outputs.cache-matched-key }}
+
+runs:
+  using: composite
+  steps:
+    - name: Record preexisting cache entries
+      if: inputs.archive != ''
+      shell: bash
+      env:
+        CACHE_DIR: ${{ inputs.path }}
+        DEPTH: ${{ inputs.depth }}
+        KEY_PREFIX: ${{ inputs.key-prefix }}
+      run: |
+        state="$RUNNER_TEMP/fingerprint-cache-$(printf %s "$KEY_PREFIX" | cksum | cut -d' ' -f1)"
+        mkdir -p "$CACHE_DIR"
+        cd "$CACHE_DIR"
+        find . -mindepth "$DEPTH" -maxdepth "$DEPTH" | LC_ALL=C sort > "$state.baseline"
+
+    - name: Restore cache
+      id: restore
+      uses: actions/cache/restore@v5
+      with:
+        path: ${{ inputs.archive != '' && format('{0}/entries.tar', inputs.archive) || inputs.path }}
+        key: ${{ inputs.key-prefix }}
+        restore-keys: |
+          ${{ inputs.key-prefix }}-
+          ${{ inputs.fallback-prefix }}
+
+    - name: Unpack restored entries
+      if: inputs.archive != '' && steps.restore.outputs.cache-matched-key != ''
+      shell: bash
+      env:
+        CACHE_DIR: ${{ inputs.path }}
+        ARCHIVE_DIR: ${{ inputs.archive }}
+      run: |
+        tar -xf "$ARCHIVE_DIR/entries.tar" -C "$CACHE_DIR"
+        rm -rf "$ARCHIVE_DIR"

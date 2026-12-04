@@ -56,6 +56,8 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       version: ${{ steps.version.outputs.version }}
+      # Compile caches restart weekly so unused objects cannot accumulate.
+      compile_cache_epoch: ${{ steps.version.outputs.compile_cache_epoch }}
     # Resolve the date once for every desktop build and the release job.
     steps:
       - uses: actions/checkout@v5
@@ -119,6 +121,7 @@ jobs:
           fi
 
           echo "version=${VERSION_NUM}" >> "$GITHUB_OUTPUT"
+          echo "compile_cache_epoch=$(date -u +%G-W%V)" >> "$GITHUB_OUTPUT"
           echo "Desktop version: ${VERSION_NUM}"
 
   build-linux:
@@ -127,18 +130,21 @@ jobs:
     runs-on: ${{ matrix.runner }}
     env:
       LEGAL_VERSION: ${{ needs.prepare-version.outputs.version }}
+      XMAKE_PACKAGES_KEY: linux-${{ matrix.arch }}-xmake-packages-v1-${{ matrix.image }}
+      COMPILE_CACHE_KEY: linux-${{ matrix.arch }}-compile-v1-${{ needs.prepare-version.outputs.compile_cache_epoch }}
+      COMPILE_CACHE_DIR: /tmp/crossdesk-compile-cache
     strategy:
       matrix:
         include:
           - arch: amd64
             runner: ubuntu-24.04
-            # Keep using the published dependency image; upgrade Xmake if needed.
-            image: crossdesk/ubuntu20.04:buildenv-cuda12.6.3-gcc10-cmake3.31.6-pipewire0.3.48-xmake3.0.9-rust1.92.0
+            # Built from this repository's dependency manifests with Xmake 3.1.1.
+            image: crossdesk/ubuntu20.04:buildenv-cuda12.6.3-gcc10-cmake3.31.6-pipewire0.3.48-xmake3.1.1-rust1.92.0
             package_script: ./apps/desktop/scripts/linux/pkg_amd64.sh
 
           - arch: arm64
             runner: ubuntu-24.04-arm
-            image: crossdesk/ubuntu20.04:buildenv-cuda12.6.3-gcc10-cmake3.31.6-pipewire0.3.48-xmake3.0.9-rust1.92.0
+            image: crossdesk/ubuntu20.04:buildenv-cuda12.6.3-gcc10-cmake3.31.6-pipewire0.3.48-xmake3.1.1-rust1.92.0
             package_script: ./apps/desktop/scripts/linux/pkg_arm64.sh
 
     container:
@@ -182,6 +188,24 @@ jobs:
           test -f /opt/crossdesk-pipewire-sdk/include/pipewire-0.3/pipewire/pipewire.h
           test -f /opt/crossdesk-pipewire-sdk/include/spa-0.2/spa/param/video/format-utils.h
 
+      - name: Restore Xmake packages
+        id: xmake-packages
+        uses: ./.github/actions/fingerprint-cache/restore
+        with:
+          key-prefix: ${{ env.XMAKE_PACKAGES_KEY }}
+          path: /data/.xmake/packages
+          depth: 4
+          # Cache only packages built on top of those baked into the image.
+          archive: /tmp/crossdesk-xmake-packages
+
+      - name: Restore compile cache
+        id: compile-cache
+        uses: ./.github/actions/fingerprint-cache/restore
+        with:
+          key-prefix: ${{ env.COMPILE_CACHE_KEY }}
+          path: ${{ env.COMPILE_CACHE_DIR }}
+          depth: 2
+
       - name: Build CrossDesk
         env:
           CUDA_PATH: /usr/local/cuda
@@ -190,8 +214,25 @@ jobs:
           # Verbose mode serializes dependency installs in Xmake 3.1.1, avoiding
           # meson/meson~host self-test directory races and preserving full errors.
           xmake f -v --CROSSDESK_VERSION=${LEGAL_VERSION} --USE_CUDA=true --USE_WAYLAND=true \
-            --cc=gcc-10 --cxx=g++-10 --root -y
+            --cc=gcc-10 --cxx=g++-10 --policies=build.ccache --ccachedir="${COMPILE_CACHE_DIR}" --root -y
           xmake b -vy --root crossdesk
+
+      - name: Save Xmake packages
+        uses: ./.github/actions/fingerprint-cache/save
+        with:
+          key-prefix: ${{ env.XMAKE_PACKAGES_KEY }}
+          path: /data/.xmake/packages
+          depth: 4
+          matched-key: ${{ steps.xmake-packages.outputs.matched-key }}
+          archive: /tmp/crossdesk-xmake-packages
+
+      - name: Save compile cache
+        uses: ./.github/actions/fingerprint-cache/save
+        with:
+          key-prefix: ${{ env.COMPILE_CACHE_KEY }}
+          path: ${{ env.COMPILE_CACHE_DIR }}
+          depth: 2
+          matched-key: ${{ steps.compile-cache.outputs.matched-key }}
 
       - name: Install Linux headless runtime dependencies
         run: |
@@ -252,6 +293,10 @@ jobs:
       MACOSX_DEPLOYMENT_TARGET: "14.0"
       EXPECTED_MACOS_SDK: "26.5"
       MACOS_SIGNING_REQUIRED: ${{ (github.repository != 'Night-stars-1/crossdesk-build' && startsWith(github.ref, 'refs/tags/v')) || (github.event_name == 'workflow_dispatch' && inputs.sign_macos) }}
+      XMAKE_PACKAGES_KEY: macos-${{ matrix.cache-key }}-xmake-packages-v1
+      COMPILE_CACHE_KEY: macos-${{ matrix.cache-key }}-compile-v1-${{ needs.prepare-version.outputs.compile_cache_epoch }}
+      # Outside the checkout: the build records whether the work tree is clean.
+      COMPILE_CACHE_DIR: ~/crossdesk-compile-cache
     strategy:
       fail-fast: false
       matrix:
@@ -302,14 +347,6 @@ jobs:
             exit 1
           fi
 
-      - name: Cache xmake dependencies
-        uses: actions/cache@v5
-        with:
-          path: ~/.xmake/packages
-          key: "${{ runner.os }}-xmake-deps-${{ matrix.cache-key }}-${{ github.run_id }}"
-          restore-keys: |
-            ${{ runner.os }}-xmake-deps-${{ matrix.cache-key }}-
-
       - name: Checkout code
         uses: actions/checkout@v5
 
@@ -317,6 +354,23 @@ jobs:
         run: git submodule update --init --recursive
 
       - uses: ./.github/actions/apply-minirtc-patch
+
+      - name: Restore Xmake packages
+        id: xmake-packages
+        uses: ./.github/actions/fingerprint-cache/restore
+        with:
+          key-prefix: ${{ env.XMAKE_PACKAGES_KEY }}
+          path: ~/.xmake/packages
+          depth: 4
+          fallback-prefix: ${{ runner.os }}-xmake-deps-${{ matrix.cache-key }}-
+
+      - name: Restore compile cache
+        id: compile-cache
+        uses: ./.github/actions/fingerprint-cache/restore
+        with:
+          key-prefix: ${{ env.COMPILE_CACHE_KEY }}
+          path: ${{ env.COMPILE_CACHE_DIR }}
+          depth: 2
 
       - name: Ensure minimum Xmake version
         uses: ./.github/actions/ensure-xmake
@@ -328,8 +382,25 @@ jobs:
 
       - name: Build CrossDesk
         run: |
-          xmake f --target_minver=${MACOSX_DEPLOYMENT_TARGET} --CROSSDESK_VERSION=${VERSION_NUM} --USE_CUDA=false -vyD
+          xmake f --target_minver=${MACOSX_DEPLOYMENT_TARGET} --CROSSDESK_VERSION=${VERSION_NUM} --USE_CUDA=false \
+            --policies=build.ccache --ccachedir="${COMPILE_CACHE_DIR/#\~/$HOME}" -vyD
           xmake b -vy crossdesk
+
+      - name: Save Xmake packages
+        uses: ./.github/actions/fingerprint-cache/save
+        with:
+          key-prefix: ${{ env.XMAKE_PACKAGES_KEY }}
+          path: ~/.xmake/packages
+          depth: 4
+          matched-key: ${{ steps.xmake-packages.outputs.matched-key }}
+
+      - name: Save compile cache
+        uses: ./.github/actions/fingerprint-cache/save
+        with:
+          key-prefix: ${{ env.COMPILE_CACHE_KEY }}
+          path: ${{ env.COMPILE_CACHE_DIR }}
+          depth: 2
+          matched-key: ${{ steps.compile-cache.outputs.matched-key }}
 
       - name: Import Developer ID certificates and notarization credentials
         id: macos_signing
@@ -442,21 +513,22 @@ jobs:
 
   # Windows
   build-windows-x64:
-    name: Build on Windows x64
+    name: Build on Windows x64 (${{ matrix.edition }})
     needs: prepare-version
     runs-on: windows-2022
+    strategy:
+      fail-fast: false
+      matrix:
+        # The editions differ in compile definitions, so each needs a full
+        # build. Separate jobs run them in parallel instead of back to back.
+        edition: [installer, portable]
     env:
       VERSION_NUM: ${{ needs.prepare-version.outputs.version }}
       XMAKE_GLOBALDIR: D:\xmake_global
+      XMAKE_PACKAGES_KEY: windows-x64-xmake-packages-v1
+      COMPILE_CACHE_KEY: windows-x64-${{ matrix.edition }}-compile-v1-${{ needs.prepare-version.outputs.compile_cache_epoch }}
+      COMPILE_CACHE_DIR: D:\crossdesk-compile-cache
     steps:
-      - name: Cache xmake dependencies
-        uses: actions/cache@v5
-        with:
-          path: D:\xmake_global\.xmake\packages
-          key: "${{ runner.os }}-xmake-deps-intel-${{ github.run_id }}"
-          restore-keys: |
-            ${{ runner.os }}-xmake-deps-intel-
-
       - name: Checkout code
         uses: actions/checkout@v5
 
@@ -464,6 +536,23 @@ jobs:
         run: git submodule update --init --recursive
 
       - uses: ./.github/actions/apply-minirtc-patch
+
+      - name: Restore Xmake packages
+        id: xmake-packages
+        uses: ./.github/actions/fingerprint-cache/restore
+        with:
+          key-prefix: ${{ env.XMAKE_PACKAGES_KEY }}
+          path: D:\xmake_global\.xmake\packages
+          depth: 4
+          fallback-prefix: ${{ runner.os }}-xmake-deps-intel-
+
+      - name: Restore compile cache
+        id: compile-cache
+        uses: ./.github/actions/fingerprint-cache/restore
+        with:
+          key-prefix: ${{ env.COMPILE_CACHE_KEY }}
+          path: ${{ env.COMPILE_CACHE_DIR }}
+          depth: 2
 
       - name: Ensure minimum Xmake version
         uses: ./.github/actions/ensure-xmake
@@ -501,6 +590,7 @@ jobs:
           Pop-Location
 
       - name: Download INetC plugin
+        if: matrix.edition == 'installer'
         shell: powershell
         run: |
           $url = "https://github.com/DigitalMediaServer/NSIS-INetC-plugin/releases/download/v1.0.5.7/InetC.zip"
@@ -515,22 +605,48 @@ jobs:
           Copy-Item $source $target -Force
 
       - name: Copy nsProcess plugin to NSIS folder
+        if: matrix.edition == 'installer'
         run: |
           $nsisPluginDir = "C:\Program Files (x86)\NSIS\Plugins\x86-unicode"
           copy "${{ github.workspace }}\apps\desktop\scripts\windows\nsProcess.dll" $nsisPluginDir
 
       - name: Build CrossDesk
+        env:
+          PORTABLE: ${{ matrix.edition == 'portable' }}
         run: |
-          xmake f --CROSSDESK_VERSION=${{ env.VERSION_NUM }} --USE_CUDA=true -y
+          # clang-cl keeps the MSVC ABI, so the MSVC-built packages link
+          # unchanged; packages must not inherit it, which would rebuild all of
+          # them. Unlike cl.exe, its fast preprocessor makes the compile cache pay.
+          xmake f --CROSSDESK_VERSION=${{ env.VERSION_NUM }} --USE_CUDA=true --CROSSDESK_PORTABLE=$env:PORTABLE `
+            --toolchain=clang-cl --ld=lld-link --sh=lld-link `
+            --policies=build.ccache,package.inherit_external_configs:n --ccachedir=$env:COMPILE_CACHE_DIR -y
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           xmake b -vy crossdesk
 
+      - name: Save Xmake packages
+        uses: ./.github/actions/fingerprint-cache/save
+        with:
+          key-prefix: ${{ env.XMAKE_PACKAGES_KEY }}
+          path: D:\xmake_global\.xmake\packages
+          depth: 4
+          matched-key: ${{ steps.xmake-packages.outputs.matched-key }}
+
+      - name: Save compile cache
+        uses: ./.github/actions/fingerprint-cache/save
+        with:
+          key-prefix: ${{ env.COMPILE_CACHE_KEY }}
+          path: ${{ env.COMPILE_CACHE_DIR }}
+          depth: 2
+          matched-key: ${{ steps.compile-cache.outputs.matched-key }}
+
       - name: Package
+        if: matrix.edition == 'installer'
         shell: pwsh
         run: |
           & "${{ github.workspace }}\apps\desktop\scripts\windows\pkg_x64.ps1" $env:VERSION_NUM
 
       - name: Upload unsigned Windows installer for test signing
-        if: github.event_name == 'workflow_dispatch' && inputs.sign_windows_test
+        if: matrix.edition == 'installer' && github.event_name == 'workflow_dispatch' && inputs.sign_windows_test
         id: upload-unsigned-windows-installer
         uses: actions/upload-artifact@v7
         with:
@@ -540,7 +656,7 @@ jobs:
           retention-days: 1
 
       - name: Sign Windows installer with SignPath test certificate
-        if: github.event_name == 'workflow_dispatch' && inputs.sign_windows_test
+        if: matrix.edition == 'installer' && github.event_name == 'workflow_dispatch' && inputs.sign_windows_test
         uses: signpath/github-action-submit-signing-request@v2
         with:
           api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
@@ -555,7 +671,7 @@ jobs:
             version: ${{ toJSON(env.VERSION_NUM) }}
 
       - name: Verify and use test-signed Windows installer
-        if: github.event_name == 'workflow_dispatch' && inputs.sign_windows_test
+        if: matrix.edition == 'installer' && github.event_name == 'workflow_dispatch' && inputs.sign_windows_test
         shell: pwsh
         run: |
           $installerName = "crossdesk-win-x64-${{ env.VERSION_NUM }}.exe"
@@ -575,12 +691,8 @@ jobs:
           Write-Host "Signature status: $($signature.Status)"
           Copy-Item $signedInstaller $destination -Force
 
-      - name: Build Portable CrossDesk
-        run: |
-          xmake f --CROSSDESK_VERSION=${{ env.VERSION_NUM }} --USE_CUDA=true --CROSSDESK_PORTABLE=true -y
-          xmake b -vy crossdesk
-
       - name: Package Portable
+        if: matrix.edition == 'portable'
         shell: pwsh
         run: |
           $buildDir = "${{ github.workspace }}\build\windows\x64\release"
@@ -624,12 +736,14 @@ jobs:
           Compress-Archive -Path "$portableDir\*" -DestinationPath "${{ github.workspace }}\crossdesk-win-x64-portable-${{ env.VERSION_NUM }}.zip"
 
       - name: Upload artifact
+        if: matrix.edition == 'installer'
         uses: actions/upload-artifact@v6
         with:
           name: crossdesk-win-x64-${{ env.VERSION_NUM }}
           path: ${{ github.workspace }}/apps/desktop/scripts/windows/crossdesk-win-x64-${{ env.VERSION_NUM }}.exe
 
       - name: Upload portable artifact
+        if: matrix.edition == 'portable'
         uses: actions/upload-artifact@v6
         with:
           name: crossdesk-win-x64-portable-${{ env.VERSION_NUM }}
