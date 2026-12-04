@@ -166,10 +166,10 @@ index 44377ab..884878b 100644
 +relay_latency_0.1.24.patch text eol=lf
 diff --git a/thirdparty/libnice/patches/relay_latency_0.1.24.patch b/thirdparty/libnice/patches/relay_latency_0.1.24.patch
 new file mode 100644
-index 0000000..78c47c7
+index 0000000..21f5337
 --- /dev/null
 +++ b/thirdparty/libnice/patches/relay_latency_0.1.24.patch
-@@ -0,0 +1,451 @@
+@@ -0,0 +1,492 @@
 +diff --git a/agent/agent-priv.h b/agent/agent-priv.h
 +index 46a7155..6a5a6b9 100644
 +--- a/agent/agent-priv.h
@@ -243,7 +243,7 @@ index 0000000..78c47c7
 +       agent->relay_upgrade_timeout = g_value_get_uint (value);
 +       break;
 +diff --git a/agent/conncheck.c b/agent/conncheck.c
-+index 7ee97d5..e883415 100644
++index 7ee97d5..3db6c78 100644
 +--- a/agent/conncheck.c
 ++++ b/agent/conncheck.c
 +@@ -77,6 +77,8 @@ static void candidate_check_pair_fail (NiceStream *stream,
@@ -497,7 +497,48 @@ index 0000000..78c47c7
 +   }
 + }
 + 
-+@@ -3131,7 +3324,9 @@ static unsigned int priv_compute_conncheck_timer (NiceAgent *agent, NiceStream *
++@@ -2303,6 +2496,7 @@ typedef enum {
++   READY_STATUS_WAIT_NOMINATION = 1,
++   READY_STATUS_WAIT_CHECKS,
++   READY_STATUS_RELAY_BACKGROUND,
+++  READY_STATUS_PATH_BACKGROUND,
++   READY_STATUS_COMPLETE
++ } ReadyStatus;
++ 
++@@ -2329,7 +2523,7 @@ priv_report_ready_status (NiceAgent *agent, NiceStream *stream,
++     ReadyStatus status)
++ {
++   static const gchar *names[] = { "", "waiting-nomination", "waiting-checks",
++-    "relay-background", "ready" };
+++    "relay-background", "path-background", "ready" };
++   const gboolean ready = status >= READY_STATUS_RELAY_BACKGROUND;
++   const gint64 now = g_get_monotonic_time ();
++   guint candidates = 0, shown = 0, background_direct = 0;
++@@ -2457,11 +2651,21 @@ void conn_check_update_check_list_state_for_ready (NiceAgent *agent,
++         component->have_local_consent &&
++         component->selected_pair.remote_consent.have &&
++         priv_relay_upgrade_active (agent, component);
+++    /* Path RTT comparison may nominate a lower-priority pair on purpose.
+++     * Higher-priority checks cannot replace that choice under regular
+++     * nomination, so they must not hold back first media until their
+++     * retransmissions time out. They keep running in the background. */
+++    gboolean path_ready = !relay_ready && agent->path_rtt_window &&
+++        agent->nomination_mode == NICE_NOMINATION_MODE_REGULAR &&
+++        selected_nominated && !agent->reliable &&
+++        component->have_local_consent &&
+++        component->selected_pair.remote_consent.have;
++ 
++     priv_report_ready_status (agent, stream, component, valid, nominated,
++         pending, pending == 0 ? READY_STATUS_COMPLETE :
++-        relay_ready ? READY_STATUS_RELAY_BACKGROUND : READY_STATUS_WAIT_CHECKS);
++-    if (pending == 0 || relay_ready) {
+++        relay_ready ? READY_STATUS_RELAY_BACKGROUND :
+++        path_ready ? READY_STATUS_PATH_BACKGROUND : READY_STATUS_WAIT_CHECKS);
+++    if (pending == 0 || relay_ready || path_ready) {
++       /* Continue through the states to give client code a nice
++        * logical progression. See http://phabricator.freedesktop.org/D218 for
++        * discussion. */
++@@ -3131,7 +3335,9 @@ static unsigned int priv_compute_conncheck_timer (NiceAgent *agent, NiceStream *
 +  *
 +  * @return zero on success, non-zero on error
 +  */
@@ -508,7 +549,7 @@ index 0000000..78c47c7
 + {
 + 
 +   /* note: following information is supplied:
-+@@ -3224,6 +3419,9 @@ int conn_check_send (NiceAgent *agent, CandidateCheckPair *pair)
++@@ -3224,6 +3430,9 @@ int conn_check_send (NiceAgent *agent, CandidateCheckPair *pair)
 +   }
 + 
 +   stun = priv_add_stun_transaction (pair);
@@ -518,7 +559,7 @@ index 0000000..78c47c7
 + 
 +   buffer_len = stun_usage_ice_conncheck_create (&component->stun_agent,
 +       &stun->message, stun->buffer, sizeof(stun->buffer),
-+@@ -3286,6 +3484,10 @@ int conn_check_send (NiceAgent *agent, CandidateCheckPair *pair)
++@@ -3286,6 +3495,10 @@ int conn_check_send (NiceAgent *agent, CandidateCheckPair *pair)
 +     }
 +   }
 +   /* send the conncheck */
@@ -529,7 +570,7 @@ index 0000000..78c47c7
 +   if (agent_socket_send (pair->sockptr, &pair->remote->addr,
 +       buffer_len, (gchar *)stun->buffer) < 0) {
 +     if (cand_use)
-+@@ -3303,6 +3505,11 @@ int conn_check_send (NiceAgent *agent, CandidateCheckPair *pair)
++@@ -3303,6 +3516,11 @@ int conn_check_send (NiceAgent *agent, CandidateCheckPair *pair)
 +   return 0;
 + }
 + 
@@ -541,7 +582,7 @@ index 0000000..78c47c7
 + /*
 +  * Implemented the pruning steps described in ICE sect 8.1.2
 +  * "Updating States" (ID-19) after a pair has been nominated.
-+@@ -3884,11 +4091,22 @@ static gboolean priv_map_reply_to_conn_check_request (NiceAgent *agent, NiceStre
++@@ -3884,11 +4102,22 @@ static gboolean priv_map_reply_to_conn_check_request (NiceAgent *agent, NiceStre
 + 	  agent->controlling_mode ? "controlling" : "controlled",
 + 	  priv_ice_return_to_string (res), k);
 + 
@@ -564,7 +605,7 @@ index 0000000..78c47c7
 + 
 + 	nice_debug ("Agent %p : pair %p MATCHED.", agent, p);
 + 	priv_remove_stun_transaction (p, stun, component);
-+@@ -3962,6 +4180,9 @@ static gboolean priv_map_reply_to_conn_check_request (NiceAgent *agent, NiceStre
++@@ -3962,6 +4191,9 @@ static gboolean priv_map_reply_to_conn_check_request (NiceAgent *agent, NiceStre
 + 	if (!ok_pair)
 + 	  ok_pair = p;
 + 
@@ -622,7 +663,7 @@ index 0000000..78c47c7
 +   gboolean gathering_started;
 +   gboolean peer_gathering_done;
 diff --git a/thirdparty/libnice/xmake.lua b/thirdparty/libnice/xmake.lua
-index a1106e8..4a2f28c 100644
+index a1106e8..36440be 100644
 --- a/thirdparty/libnice/xmake.lua
 +++ b/thirdparty/libnice/xmake.lua
 @@ -25,6 +25,9 @@ package("libnice")
@@ -630,8 +671,8 @@ index a1106e8..4a2f28c 100644
          add_configs("desktop_wired_preference", {description = "Prefer Ethernet for direct ICE candidates", default = true, type = "boolean", readonly = true})
      end
 +    add_patches("0.1.24", path.join(os.scriptdir(), "patches", "relay_latency_0.1.24.patch"),
-+        "562cb8dd72d576e01ca61b72f5969cfaa5133f837eb736619a8f7283100f94c7")
-+    add_configs("relay_latency_revision", {description = "Compare direct and relayed paths by ICE round-trip time", default = "3", type = "string", readonly = true})
++        "fbcc2cfed5784e358c1f4a77a8ea0fd5fdce8c6215048bc3ca73cdb180683edd")
++    add_configs("relay_latency_revision", {description = "Compare direct and relayed paths by ICE round-trip time", default = "4", type = "string", readonly = true})
      if is_plat("macosx") then
          add_frameworks("SystemConfiguration", "CoreFoundation")
      end
