@@ -631,11 +631,15 @@ jobs:
             --toolchain=clang-cl --cc=$env:SCCACHE_CLANG_CL --cxx=$env:SCCACHE_CLANG_CL `
             --ld=lld-link --sh=lld-link --policies=package.inherit_external_configs:n -y
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          # Start the server outside xmake's process tree; otherwise it ends
+          # with xmake and may drop the last cache writes before upload.
+          & $env:SCCACHE_EXE --start-server
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           xmake b -vy crossdesk
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          # Stopping flushes the cache before upload and prints the hit rate.
+          # Stopping flushes pending cache writes and prints the hit rate.
           & $env:SCCACHE_EXE --stop-server
-          exit 0
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Save Xmake packages
         uses: ./.github/actions/fingerprint-cache/save
