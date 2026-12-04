@@ -19,16 +19,14 @@ def gh(*args, missing=None):
     return result.stdout.strip()
 
 
-def release_assets(version, ios_version, android_version, source_sha):
+def release_assets(version, android_version, source_sha):
     artifacts = Path("artifacts")
     windows = f"crossdesk-win-x64-{version}"
     portable = f"crossdesk-win-x64-portable-{version}"
-    ios = f"crossdesk-ios-arm64-unsigned-{ios_version}"
     android = f"crossdesk-android-arm64-{android_version}"
     files = {
         f"{windows}.exe": artifacts / windows / f"{windows}.exe",
         f"{portable}.zip": artifacts / portable / f"{portable}.zip",
-        f"{ios}.zip": artifacts / ios / f"{ios}.zip",
         f"{android}.apk": artifacts / android / f"{android}.apk",
     }
     for arch in ("x64", "arm64"):
@@ -46,14 +44,10 @@ def release_assets(version, ios_version, android_version, source_sha):
         if not path.is_file() or path.stat().st_size == 0:
             raise ValueError(f"Missing or empty package {path}")
 
-    for name, metadata in (
-        (f"{android}.apk", "assets/SourceMetadata.json"),
-        (f"{ios}.zip", f"{ios}/SourceMetadata.json"),
-    ):
-        with ZipFile(files[name]) as archive:
-            revision = json.loads(archive.read(metadata))["revision"]
-        if revision != source_sha:
-            raise ValueError(f"{name} was built at {revision}, expected {source_sha}")
+    with ZipFile(files[f"{android}.apk"]) as archive:
+        revision = json.loads(archive.read("assets/SourceMetadata.json"))["revision"]
+    if revision != source_sha:
+        raise ValueError(f"{android}.apk was built at {revision}, expected {source_sha}")
 
     staged = Path(os.environ["RUNNER_TEMP"]) / "client-release-files"
     staged.mkdir(exist_ok=True)
@@ -77,7 +71,6 @@ def release_notes(version, repo, source_sha):
 | macOS | Apple 芯片和 Intel 版 | {macos} |
 | Linux | AMD64 和 ARM64 的 DEB，另有 XFCE 虚拟桌面包 | |
 | Android ARM64 | Release APK | 已使用仓库的发布密钥签名 |
-| iOS ARM64 | 含 .app 的 ZIP | 真机安装前需签名 |
 | 鸿蒙 ARM64 | 桌面端和移动端 HAP | 真机安装前需签名 |
 
 [对应源码]({repo}/tree/{source_sha}) · [GitHub Actions 构建记录]({repo}/actions/runs/{os.environ['BUILD_RUN_ID']})
@@ -85,18 +78,18 @@ def release_notes(version, repo, source_sha):
 
 
 def main():
-    version, ios_version, android_version, tag, source_sha = (
-        os.environ[key] for key in ("VERSION", "IOS_VERSION", "ANDROID_VERSION", "RELEASE_TAG", "SOURCE_SHA")
+    version, android_version, tag, source_sha = (
+        os.environ[key] for key in ("VERSION", "ANDROID_VERSION", "RELEASE_TAG", "SOURCE_SHA")
     )
     artifact_version = r"v\d+\.\d+\.\d+(?:-\d+)?-\d{8}"
-    if not all(re.fullmatch(artifact_version, value) for value in (version, ios_version, android_version)):
+    if not all(re.fullmatch(artifact_version, value) for value in (version, android_version)):
         raise ValueError("Invalid client artifact version")
     if not re.fullmatch(r"(?:android-)?v\d+\.\d+\.\d+(?:-\d+){0,2}", tag):
         raise ValueError("Invalid release tag")
     if not re.fullmatch(r"[a-f0-9]{40}", source_sha):
         raise ValueError("Invalid source commit")
 
-    files = release_assets(version, ios_version, android_version, source_sha)
+    files = release_assets(version, android_version, source_sha)
     digests = {}
     for name, path in files.items():
         with path.open("rb") as stream:

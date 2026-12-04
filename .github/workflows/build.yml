@@ -486,15 +486,6 @@ jobs:
           security delete-keychain "${RUNNER_TEMP}/crossdesk-macos-signing/signing.keychain-db" 2>/dev/null || true
           rm -rf "${RUNNER_TEMP:?}/crossdesk-macos-signing"
 
-  # iOS (also available as a standalone workflow)
-  build-ios:
-    name: Build iOS
-    uses: ./.github/workflows/build-ios.yml
-    with:
-      patch: ${{ inputs.patch || '0' }}
-    permissions:
-      contents: read
-
   # Android (also available as a standalone workflow)
   build-android:
     name: Build Android
@@ -753,11 +744,10 @@ jobs:
       (startsWith(github.ref, 'refs/tags/v') ||
        (github.event_name == 'workflow_dispatch' && inputs.publish_release &&
         github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch))
-    needs: [prepare-version, build-linux, build-macos, build-ios, build-android, sign-android, build-windows-x64, build-harmony]
+    needs: [prepare-version, build-linux, build-macos, build-android, sign-android, build-windows-x64, build-harmony]
     uses: ./.github/workflows/publish-clients.yml
     with:
       version: ${{ needs.prepare-version.outputs.version }}
-      ios_version: ${{ needs.build-ios.outputs.version }}
       android_version: ${{ needs.build-android.outputs.version }}
       release_tag: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || needs.prepare-version.outputs.version }}
       macos_signed: ${{ github.event_name == 'workflow_dispatch' && inputs.sign_macos }}
@@ -766,7 +756,7 @@ jobs:
   release:
     name: Publish Release
     if: github.repository != 'Night-stars-1/crossdesk-build' && startsWith(github.ref, 'refs/tags/v')
-    needs: [prepare-version, build-linux, build-macos, build-ios, build-android, sign-android, build-windows-x64]
+    needs: [prepare-version, build-linux, build-macos, build-android, sign-android, build-windows-x64]
     runs-on: ubuntu-latest
     concurrency:
       group: publish-release-metadata
@@ -791,8 +781,6 @@ jobs:
 
           Source for these binaries: [${GITHUB_REF_NAME}](https://github.com/${GITHUB_REPOSITORY}/tree/${GITHUB_SHA}).
           Clone that version with recursive submodules. The repository includes the build scripts and dependency patches.
-          [iOS source, modification and rebuild instructions](https://github.com/${GITHUB_REPOSITORY}/blob/${GITHUB_SHA}/apps/ios/README.md).
-          The iOS archive also contains the exact source revision and third-party source catalog with archive checksums.
           [Android source and rebuild instructions](https://github.com/${GITHUB_REPOSITORY}/blob/${GITHUB_SHA}/apps/android/README.md).
           The Android arm64 Release APK is signed with the CrossDesk publishing key and can be installed directly.
           It includes the exact application and MiniRTC revisions, license documents and native build recipes.
@@ -821,7 +809,6 @@ jobs:
               cp "artifacts/crossdesk-linux-${ARCH}-${{ needs.prepare-version.outputs.version }}/${FILE}" "release/${FILE}"
             done
           done
-          cp artifacts/crossdesk-ios-arm64-unsigned-${{ needs.build-ios.outputs.version }}/* release/crossdesk-ios-arm64-unsigned-${{ needs.build-ios.outputs.version }}.zip
           cp artifacts/crossdesk-android-arm64-${{ needs.build-android.outputs.version }}/*.apk release/crossdesk-android-arm64-${{ needs.build-android.outputs.version }}.apk
           cp artifacts/crossdesk-win-x64-${{ needs.prepare-version.outputs.version }}/* release/crossdesk-win-x64-${{ needs.prepare-version.outputs.version }}.exe
           cp artifacts/crossdesk-win-x64-portable-${{ needs.prepare-version.outputs.version }}/* release/crossdesk-win-x64-portable-${{ needs.prepare-version.outputs.version }}.zip

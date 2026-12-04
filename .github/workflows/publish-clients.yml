@@ -6,9 +6,6 @@ on:
       version:
         type: string
         required: true
-      ios_version:
-        type: string
-        required: true
       android_version:
         type: string
         required: true
@@ -52,7 +49,6 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       VERSION: ${{ inputs.version }}
-      IOS_VERSION: ${{ inputs.ios_version || inputs.version }}
       ANDROID_VERSION: ${{ inputs.android_version || inputs.version }}
       RELEASE_TAG: ${{ inputs.release_tag }}
       BUILD_RUN_ID: ${{ inputs.build_run_id || github.run_id }}
