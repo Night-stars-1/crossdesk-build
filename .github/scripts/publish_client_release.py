@@ -36,9 +36,6 @@ def release_assets(version, android_version, source_sha):
         for package in ("crossdesk", "crossdesk-virtual-desktop-xfce"):
             name = f"{package}-linux-{arch}-{version}.deb"
             files[name] = artifacts / f"crossdesk-linux-{arch}-{version}" / name
-    for target in ("desktop", "mobile"):
-        name = f"crossdesk-harmony-{target}-arm64-unsigned"
-        files[f"{name}-{version}.hap"] = artifacts / name / "entry-default-unsigned.hap"
 
     for path in files.values():
         if not path.is_file() or path.stat().st_size == 0:
@@ -71,7 +68,6 @@ def release_notes(version, repo, source_sha):
 | macOS | Apple 芯片和 Intel 版 | {macos} |
 | Linux | AMD64 和 ARM64 的 DEB，另有 XFCE 虚拟桌面包 | |
 | Android ARM64 | Release APK | 已使用仓库的发布密钥签名 |
-| 鸿蒙 ARM64 | 桌面端和移动端 HAP | 真机安装前需签名 |
 
 [对应源码]({repo}/tree/{source_sha}) · [GitHub Actions 构建记录]({repo}/actions/runs/{os.environ['BUILD_RUN_ID']})
 """
