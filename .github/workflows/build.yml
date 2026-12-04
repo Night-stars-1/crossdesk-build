@@ -516,6 +516,14 @@ jobs:
       VERSION_NUM: ${{ needs.prepare-version.outputs.version }}
       XMAKE_GLOBALDIR: D:\xmake_global
       XMAKE_PACKAGES_KEY: windows-x64-xmake-packages-v1
+      SCCACHE_VERSION: v0.20.1
+      SCCACHE_SHA256: ca500a01139e9af8d5f5a5e69b6a0dd941ed79ed3399a91cc35bba484fe732fa
+      COMPILE_CACHE_KEY: windows-x64-${{ matrix.edition }}-sccache-v1-${{ needs.prepare-version.outputs.compile_cache_epoch }}
+      SCCACHE_DIR: D:\crossdesk-sccache
+      SCCACHE_CACHE_SIZE: 2G
+      # Keep entries immutable: preprocessor cache files are rewritten in
+      # place, which the change-only cache upload cannot detect.
+      SCCACHE_DIRECT: "false"
     steps:
       - name: Checkout code
         uses: actions/checkout@v5
@@ -532,6 +540,28 @@ jobs:
           key-prefix: ${{ env.XMAKE_PACKAGES_KEY }}
           path: D:\xmake_global\.xmake\packages
           depth: 4
+
+      - name: Restore compile cache
+        id: compile-cache
+        uses: ./.github/actions/fingerprint-cache/restore
+        with:
+          key-prefix: ${{ env.COMPILE_CACHE_KEY }}
+          path: ${{ env.SCCACHE_DIR }}
+          depth: 3
+
+      - name: Install sccache as clang-cl
+        run: |
+          # Xmake's own compile cache skips clang-cl. sccache under the name
+          # clang-cl.exe forwards to the real compiler found later on PATH.
+          $archive = "$env:RUNNER_TEMP\sccache.zip"
+          Invoke-WebRequest "https://github.com/mozilla/sccache/releases/download/$env:SCCACHE_VERSION/sccache-$env:SCCACHE_VERSION-x86_64-pc-windows-msvc.zip" -OutFile $archive
+          if ((Get-FileHash $archive -Algorithm SHA256).Hash -ne $env:SCCACHE_SHA256) { throw "sccache checksum mismatch" }
+          Expand-Archive $archive "$env:RUNNER_TEMP\sccache" -Force
+          $exe = Get-ChildItem "$env:RUNNER_TEMP\sccache" -Recurse -Filter sccache.exe | Select-Object -First 1
+          $wrapper = New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\sccache-clang-cl"
+          Copy-Item $exe.FullName (Join-Path $wrapper "clang-cl.exe")
+          "SCCACHE_EXE=$($exe.FullName)" >> $env:GITHUB_ENV
+          $wrapper.FullName >> $env:GITHUB_PATH
 
       - name: Ensure minimum Xmake version
         uses: ./.github/actions/ensure-xmake
@@ -601,6 +631,9 @@ jobs:
             --policies=package.inherit_external_configs:n -y
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           xmake b -vy crossdesk
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & $env:SCCACHE_EXE --show-stats
+          & $env:SCCACHE_EXE --stop-server
 
       - name: Save Xmake packages
         uses: ./.github/actions/fingerprint-cache/save
@@ -609,6 +642,14 @@ jobs:
           path: D:\xmake_global\.xmake\packages
           depth: 4
           matched-key: ${{ steps.xmake-packages.outputs.matched-key }}
+
+      - name: Save compile cache
+        uses: ./.github/actions/fingerprint-cache/save
+        with:
+          key-prefix: ${{ env.COMPILE_CACHE_KEY }}
+          path: ${{ env.SCCACHE_DIR }}
+          depth: 3
+          matched-key: ${{ steps.compile-cache.outputs.matched-key }}
 
       - name: Package
         if: matrix.edition == 'installer'
