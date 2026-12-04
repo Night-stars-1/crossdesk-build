@@ -33,12 +33,12 @@ class ScreenCapturerWgc : public ScreenCapturer,
   int Pause(int monitor_index) override;
   int Resume(int monitor_index) override;
 
-  std::vector<DisplayInfo> GetDisplayInfoList() { return display_info_list_; }
+  std::vector<DisplayInfo> GetDisplayInfoList() override { return display_info_list_; }
 
-  int SwitchTo(int monitor_index);
+  int SwitchTo(int monitor_index) override;
   int ResetToInitialMonitor() override;
 
-  void OnFrame(const WgcSession::wgc_session_frame& frame, int id);
+  void OnFrame(const WgcSession::wgc_session_frame& frame, int id) override;
   void FrameAvailable() override { SetEvent(frame_event_.get()); }
   void RepeatFrame(int id) override;
 

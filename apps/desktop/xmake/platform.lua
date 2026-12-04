@@ -45,6 +45,9 @@ function setup_platform_settings()
             "gdi32", "winmm", "setupapi", "version",
             "Imm32", "iphlpapi", "d3d11", "dxgi")
         add_cxflags("/WX")
+        -- clang-cl also reports the CRT's _CRT_SECURE/atomic deprecations that
+        -- MSVC leaves at level 3; keep the remaining warnings fatal.
+        add_cxflags("clang_cl::-Wno-deprecated-declarations")
         set_runtimes("MT")
     elseif is_os("linux") then
         -- MiniRTC carries its own static GLib/GIO. System GTK and AT-SPI must

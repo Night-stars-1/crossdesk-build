@@ -818,9 +818,11 @@ function setup_targets()
             add_packages("libyuv")
             add_deps("rd_log", "path_manager", "crossdesk_wire", "windows_hdr_capture")
             add_defines("CROSSDESK_WGC_PLUGIN_BUILD=1")
-            -- Keep the project on C++17 while C++/WinRT still falls back to
-            -- MSVC's deprecated experimental coroutine header.
-            add_defines("_SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS")
+            -- C++/WinRT uses MSVC's deprecated experimental coroutines below
+            -- C++20, and that header refuses Clang. C++20 standard coroutines
+            -- work with both; fmt's consteval checks still need C++17 rules.
+            set_languages("c++20")
+            add_defines("FMT_CONSTEVAL=")
             add_links("windowsapp")
             add_files("apps/desktop/src/platform/windows/screen_capturer/screen_capturer_wgc.cpp",
                 "apps/desktop/src/platform/windows/screen_capturer/wgc_session_impl.cpp",

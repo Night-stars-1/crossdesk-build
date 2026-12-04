@@ -21,12 +21,12 @@ namespace crossdesk {
 class PlatformMouseController final : public MouseController {
  public:
   PlatformMouseController();
-  virtual ~PlatformMouseController();
+  ~PlatformMouseController() override;
 
  public:
-  virtual int Init(std::vector<DisplayInfo> display_info_list);
-  virtual int Destroy();
-  virtual int SendMouseCommand(RemoteAction remote_action, int display_index);
+  int Init(std::vector<DisplayInfo> display_info_list) override;
+  int Destroy() override;
+  int SendMouseCommand(RemoteAction remote_action, int display_index) override;
   bool SupportsNativeTouch() const override;
   bool InjectTouch(const std::vector<TouchContact>& frame, const DisplayInfo& display) override;
   void UpdateDisplayInfoList(

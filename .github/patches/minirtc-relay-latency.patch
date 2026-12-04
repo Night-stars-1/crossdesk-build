@@ -1,5 +1,19 @@
+diff --git a/src/common/rtc_base/system_time.cc b/src/common/rtc_base/system_time.cc
+index 402e35c..bcb0cbd 100644
+--- a/src/common/rtc_base/system_time.cc
++++ b/src/common/rtc_base/system_time.cc
+@@ -87,9 +87,6 @@ int64_t SystemTimeNanos() {
+   }
+   ticks = now + (num_wrap_timegettime << 32);
+   // TODO(deadbeef): Calculate with nanosecond precision. Otherwise, we're
+-#if defined(__clang__)
+-#pragma clang diagnostic pop
+-#endif
+   ticks = ticks * kNumNanosecsPerMillisec;
+ #if defined(__clang__)
+ #pragma clang diagnostic pop
 diff --git a/src/ice/ice_agent.cpp b/src/ice/ice_agent.cpp
-index e2c71db..1a67e07 100644
+index e2c71db..b650de3 100644
 --- a/src/ice/ice_agent.cpp
 +++ b/src/ice/ice_agent.cpp
 @@ -26,6 +26,14 @@ namespace minirtc {
@@ -78,6 +92,15 @@ index e2c71db..1a67e07 100644
        }
  
        if (!relay_registered || !ice_config_.Fresh()) {
+@@ -479,7 +505,7 @@ int IceAgent::CreateIceAgent(nice_cb_state_changed_t on_state_changed,
+     }
+ 
+     if (IsTurnForced(turn_mode_)) {
+-      g_object_set(agent, "force-relay", true, NULL);
++      g_object_set(agent, "force-relay", true, nullptr);
+     }
+ 
+     nice_agent_attach_recv(agent, stream_id_, NICE_COMPONENT_TYPE_RTP,
 @@ -678,7 +704,7 @@ std::string IceAgent::GenerateLocalSdp() {
      local_sdp_ += data_stream_sdp_;
    }
@@ -677,7 +700,7 @@ index a1106e8..36440be 100644
          add_frameworks("SystemConfiguration", "CoreFoundation")
      end
 diff --git a/xmake.lua b/xmake.lua
-index 0b6a166..a34c29d 100644
+index 0b6a166..704e90e 100644
 --- a/xmake.lua
 +++ b/xmake.lua
 @@ -43,6 +43,10 @@ add_rules("mode.release", "mode.debug")
@@ -691,3 +714,11 @@ index 0b6a166..a34c29d 100644
  if is_mode("debug") then
      add_defines("SPDLOG_ACTIVE_LEVEL=SPDLOG_LEVEL_DEBUG")
  else
+@@ -133,6 +137,7 @@ includes("thirdparty")
+ if is_os("windows") then
+     add_defines("_WEBSOCKETPP_CPP11_INTERNAL_")
+     add_cxflags("/WX")
++    add_cxflags("clang_cl::-Wno-deprecated-declarations")
+     set_runtimes("MT")
+ elseif is_android then
+     add_cxflags("-fPIC", "-Wno-unused-variable")
