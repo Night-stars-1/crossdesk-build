@@ -179,6 +179,38 @@ index b9a6c8e..ea74ad5 100644
    std::atomic<bool> p2p_enhancement_enabled_{false};
    std::mutex nat_mutex_;
    std::map<std::string, std::vector<NatMappingSample>> nat_samples_;
+diff --git a/src/media/nvcodec/NvDecoder.cpp b/src/media/nvcodec/NvDecoder.cpp
+index 6ef21fb..cd41439 100644
+--- a/src/media/nvcodec/NvDecoder.cpp
++++ b/src/media/nvcodec/NvDecoder.cpp
+@@ -93,9 +93,11 @@ static const char *GetVideoChromaFormatString(
+       {cudaVideoChromaFormat_444, "YUV 444"},
+   };
+ 
+-  if (eChromaFormat >= 0 && eChromaFormat < sizeof(aChromaFormatName) /
+-                                                sizeof(aChromaFormatName[0])) {
+-    return aChromaFormatName[eChromaFormat].name;
++  // The enum's value range is exactly the table, so compare as an integer:
++  // a corrupt value from the driver must still not index past the table.
++  const auto index = static_cast<size_t>(eChromaFormat);
++  if (index < sizeof(aChromaFormatName) / sizeof(aChromaFormatName[0])) {
++    return aChromaFormatName[index].name;
+   }
+   return "Unknown";
+ }
+diff --git a/src/media/nvcodec/nvcodec_api.cpp b/src/media/nvcodec/nvcodec_api.cpp
+index 9b25cdd..817dee2 100644
+--- a/src/media/nvcodec/nvcodec_api.cpp
++++ b/src/media/nvcodec/nvcodec_api.cpp
+@@ -156,7 +156,7 @@ static void ResetNvEncodeFunctions() {
+ static int LoadFunctionHelper(void* library, void** func,
+                               const char* funcName) {
+ #ifdef _WIN32
+-  *func = GetProcAddress((HMODULE)library, funcName);
++  *func = reinterpret_cast<void*>(GetProcAddress((HMODULE)library, funcName));
+ #else
+   *func = dlsym(library, funcName);
+ #endif
 diff --git a/thirdparty/libnice/patches/.gitattributes b/thirdparty/libnice/patches/.gitattributes
 index 44377ab..884878b 100644
 --- a/thirdparty/libnice/patches/.gitattributes

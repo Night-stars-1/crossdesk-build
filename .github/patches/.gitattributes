@@ -1,1 +1,3 @@
-*.patch text eol=lf -whitespace
+# MiniRTC sources mix CRLF and LF line endings, so the patch must keep each
+# hunk's line endings byte for byte. Never normalize it.
+*.patch -text -whitespace
