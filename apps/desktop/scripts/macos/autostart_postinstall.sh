@@ -9,6 +9,9 @@ executable=/Applications/CrossDesk.app/Contents/MacOS/CrossDesk
 
 agent_dir=/Library/LaunchAgents
 agent="$agent_dir/cn.crossdesk.loginwindow.plist"
+if [[ ! -e "$agent_dir" && ! -L "$agent_dir" ]]; then
+    /usr/bin/install -d -o root -g wheel -m 0755 "$agent_dir"
+fi
 if [[ -L "$agent_dir" || ! -d "$agent_dir" ||
       "$(/usr/bin/stat -f '%u:%Lp' "$agent_dir")" != 0:[0-7][0145][0145] ]]; then
     echo "Cannot safely install the CrossDesk login window agent." >&2

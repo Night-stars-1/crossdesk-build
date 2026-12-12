@@ -27,7 +27,7 @@ int DeviceLogin::Exchange(MiniRtcSignalExchangeStage stage, const nlohmann::json
     request_["user_id"] = login.substr(0, at);
     // An empty ID requests a new registration. The login-window host must
     // only ever authenticate as its original, provisioned desktop device.
-    if (required_id && (!*required_id || request_["user_id"] != required_id)) return -1;
+    if (required_id && (!*required_id || login != required_id)) return -1;
     if (at != std::string::npos) password_ = login.substr(at + 1);
     request_["device_key"] = {{"version", 1}, {"public_key", identity->PublicKey()}};
     request_.erase("reconnect_token");

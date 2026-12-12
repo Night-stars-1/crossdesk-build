@@ -299,6 +299,21 @@ int ConfigCenter::Load(LoadMode mode) {
     file_transfer_save_path_ = "";
   }
 
+#ifdef __APPLE__
+  // Only the normal desktop may migrate old installations. Record the
+  // policy that it actually loaded so LoginWindow never has to guess.
+  if (mode == LoadMode::RepairFile) {
+    auto record_missing = [&](const char* key, bool value) {
+      if (!ini_->GetValue(section_, key, nullptr)) {
+        ini_->SetBoolValue(section_, key, value);
+        persist_config_migration = true;
+      }
+    };
+    record_missing("enable_self_hosted", IsSelfHosted());
+    record_missing("ip_direct_only", IsIpDirectOnly());
+    record_missing("trusted_devices_only", IsTrustedDevicesOnly());
+  }
+#endif
   if (mode == LoadMode::RepairFile && persist_config_migration && CommitIni() < 0) {
     return -1;
   }

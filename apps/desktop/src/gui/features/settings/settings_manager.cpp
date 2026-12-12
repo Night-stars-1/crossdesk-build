@@ -410,8 +410,11 @@ bool SettingsManager::LoadExistingHost() {
                                      : saved.base.client_id_with_password;
   if (identity[16] || std::strlen(identity) != 16 || identity[9] != '@' ||
       std::strspn(identity, "0123456789") != 9) return false;
+  // Signing in with an already bound device key only needs the number.
+  // Never forward a cached password to a new server from LoginWindow.
+  const std::string device_id(identity, 9);
   std::lock_guard lock(cache_mutex_);
-  ActivateIdentity(identity, self_hosted);
+  ActivateIdentity(device_id.c_str(), self_hosted);
   return true;
 }
 #endif

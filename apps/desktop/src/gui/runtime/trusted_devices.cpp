@@ -56,12 +56,12 @@ struct PrivateText {
 
 TrustedDevices::TrustedDevices(const std::filesystem::path& directory,
                                const std::filesystem::path& cache,
-                               bool require_existing)
-    : path_(directory / "devices.json") {
-  private_file::EnsureDirectory(directory);
+                               bool require_existing, bool read_only)
+    : path_(directory / "devices.json"), read_only_(read_only) {
+  if (!read_only_) private_file::EnsureDirectory(directory);
   const bool exists = std::filesystem::symlink_status(path_).type() !=
                       std::filesystem::file_type::not_found;
-  Require(exists || !require_existing,
+  Require(exists || (!require_existing && !read_only_),
           "Trusted device list is missing while restrictions are enabled; restore the original configuration");
   PrivateText legacy_key;
   if (exists) {
@@ -69,6 +69,7 @@ TrustedDevices::TrustedDevices(const std::filesystem::path& directory,
     auto saved = nlohmann::json::parse(text.value, nullptr, false);
     Require(!saved.is_discarded());
     const bool legacy = saved.at("version") == 1;
+    Require(!legacy || !read_only_, "Open the desktop client to migrate trusted devices");
     Require((legacy || saved.at("version") == 2) && saved.at("devices").is_array() &&
             saved.at("devices").size() <= kMaxTrustedDevices);
     if (legacy) {
@@ -84,7 +85,7 @@ TrustedDevices::TrustedDevices(const std::filesystem::path& directory,
     }
   }
 
-  device_identity_store::Update(directory, [&](nlohmann::json& identity, bool identity_exists) {
+  auto load_key = [&](nlohmann::json& identity, bool identity_exists) {
     bool legacy_identity_exists = false;
     if (!identity_exists) {
       // The persistent copy is authoritative once migration has completed.
@@ -125,8 +126,15 @@ TrustedDevices::TrustedDevices(const std::filesystem::path& directory,
       OPENSSL_cleanse(secret.data(), secret.size());
     }
     Require(bool(key_));
-    identity["trusted_devices_initialized"] = exists;
-  });
+    if (!read_only_) identity["trusted_devices_initialized"] = exists;
+  };
+  if (read_only_) {
+    auto identity = device_identity_store::Read(directory);
+    Require(identity.has_value(), "Missing device signing identity");
+    load_key(*identity, true);
+  } else {
+    device_identity_store::Update(directory, load_key);
+  }
 
   std::array<uint8_t, 32> public_key{};
   size_t size = public_key.size();
@@ -256,6 +264,7 @@ std::vector<TrustedDevices::Device> TrustedDevices::List() const {
   return result;
 }
 void TrustedDevices::Save(const std::map<std::string, Device>& devices) const {
+  Require(!read_only_, "This session cannot update trusted devices");
   nlohmann::json saved{{"version", 2}, {"devices", nlohmann::json::array()}};
   for (const auto& [key, device] : devices)
     saved["devices"].push_back({{"public_key", key}, {"name", device.name}, {"device_id", device.device_id}});

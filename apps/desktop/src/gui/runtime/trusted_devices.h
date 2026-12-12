@@ -38,7 +38,7 @@ class TrustedDevices {
 
   TrustedDevices(const std::filesystem::path& directory,
                  const std::filesystem::path& cache,
-                 bool require_existing = false);
+                 bool require_existing = false, bool read_only = false);
   std::string Fingerprint() const;
   const std::string& PublicKey() const { return public_key_; }
   // Callers supply a canonical, purpose-specific transcript.
@@ -66,6 +66,7 @@ class TrustedDevices {
  private:
   void Save(const std::map<std::string, Device>& devices) const;
   std::filesystem::path path_;
+  const bool read_only_;
   std::unique_ptr<EVP_PKEY, decltype(&EVP_PKEY_free)> key_{nullptr, EVP_PKEY_free};
   std::string public_key_;
   mutable std::mutex mutex_;

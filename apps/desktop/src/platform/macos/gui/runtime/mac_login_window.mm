@@ -88,6 +88,7 @@ int GuiApplication::RunMacLoginWindow() {
   }
   devices_.Initialize();
   Clock::time_point next_attempt{}, next_check{};
+  bool retry_permissions = false;
   LOG_INFO("LoginWindow: starting ID host with existing device identity");
   while (AtLoginWindow()) {
     @autoreleasepool {
@@ -100,6 +101,7 @@ int GuiApplication::RunMacLoginWindow() {
         if (!screen || !input) {
           LOG_WARN("LoginWindow: macOS permissions unavailable (screen={}, input={})",
                    screen, input);
+          retry_permissions = true;
           break;
         }
       }
@@ -118,14 +120,17 @@ int GuiApplication::RunMacLoginWindow() {
   }
   LOG_INFO("LoginWindow: closing host and releasing device identity");
   stopping_ = true;
-  remote_input_.Stop();
+  // Stop accepting callbacks and frames before waiting for the input worker.
   CloseAllRemoteSessions();
+  remote_input_.Stop();
   WaitForSessionCleanup();
   keyboard_.ReleaseAllRemotePressedKeys("login_window_exit");
   devices_.DestroyDevices();
   devices_.DestroyFactories();
   privacy_.Shutdown();
   SDL_Quit();
-  return 0;
+  // TCC may not be ready at boot. Use launchd's throttled retry only while
+  // this is still the login session, with no running transport in between.
+  return retry_permissions && AtLoginWindow() ? 1 : 0;
 }
 }  // namespace crossdesk

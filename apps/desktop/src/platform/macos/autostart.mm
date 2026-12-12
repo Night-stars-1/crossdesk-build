@@ -35,9 +35,22 @@ bool ConfigureLaunchAgent(const std::string& app_name,
       NSDictionary* existing = [NSDictionary dictionaryWithContentsOfURL:url error:nullptr];
       if (!existing) return false;
       arguments = existing[@"ProgramArguments"];
-      if (![existing[@"Label"] isEqual:label] || ![arguments isKindOfClass:NSArray.class] ||
-          ![arguments.firstObject isEqual:executable]) return !create;
-      if ([arguments containsObject:@"--autostart"] || (!create && arguments.count != 1)) return true;
+      if (![existing[@"Label"] isEqual:label] || ![arguments isKindOfClass:NSArray.class])
+        return !create;
+      if (![arguments.firstObject isEqual:executable]) {
+        // Only allow the installed package to take over the stock job of
+        // an older CrossDesk.app that was run from another directory.
+        NSString* previous = arguments.firstObject;
+        if (!create || ![executable isEqual:@"/Applications/CrossDesk.app/Contents/MacOS/CrossDesk"] ||
+            ![previous isKindOfClass:NSString.class] ||
+            ![previous hasSuffix:@"/CrossDesk.app/Contents/MacOS/CrossDesk"] ||
+            existing[@"Program"] || !(arguments.count == 1 ||
+              (arguments.count == 2 && [arguments[1] isEqual:@"--autostart"])))
+          return !create;
+        arguments = @[executable];
+      } else if ([arguments containsObject:@"--autostart"] || (!create && arguments.count != 1)) {
+        return true;
+      }
       [agent addEntriesFromDictionary:existing];
     } else {
       if (error) return false;

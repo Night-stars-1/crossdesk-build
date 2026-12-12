@@ -290,11 +290,11 @@ static int RunApplication(int argc, char* argv[], bool login_launch) {
   auto path_manager = std::make_unique<crossdesk::PathManager>("CrossDesk");
   crossdesk::InitLogger(path_manager->GetLogPath().string());
 
-#ifdef _WIN32
-#if CROSSDESK_PORTABLE
+#if defined(__APPLE__) || (defined(_WIN32) && CROSSDESK_PORTABLE)
   // The first configuration save runs before the GUI creates its cache.
   path_manager->CreateDirectories(path_manager->GetCachePath());
 #endif
+#ifdef _WIN32
   crossdesk::get_logger()->info(
       "CrossDesk executable: {}",
       std::filesystem::path(crossdesk::platform::CurrentExecutablePath()).u8string());
