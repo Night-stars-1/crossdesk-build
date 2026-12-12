@@ -49,6 +49,8 @@
 #endif
 
 #ifdef __APPLE__
+#include <unistd.h>
+
 #include "platform/macos/runtime_daemon.h"
 #endif
 
@@ -352,6 +354,20 @@ static int RunApplication(int argc, char* argv[], bool login_launch) {
 }
 
 int main(int argc, char* argv[]) {
+#ifdef __APPLE__
+  if (argc == 2 && std::strcmp(argv[1], "--macos-prepare-login-host") == 0) {
+    // The installer invokes this once, as the owner of the console session.
+    if (getuid() < 500 || geteuid() != getuid()) return 1;
+    const auto executable = crossdesk::platform::GetAutostartExecutablePath();
+    return !executable.empty() &&
+        crossdesk::platform::EnableAutostart("CrossDesk", executable) ? 0 : 1;
+  }
+  if (argc == 2 && std::strcmp(argv[1], "--macos-login-window") == 0) {
+    if (getuid() < 500 || geteuid() != getuid()) return 1;
+    crossdesk::Render render;
+    return render.RunMacLoginWindow();
+  }
+#endif
 #if defined(__APPLE__) || (defined(__linux__) && !defined(__OHOS__))
   if (argc == 2 && std::strcmp(argv[1], "--autostart-migrate") == 0) {
     crossdesk::PathManager paths("CrossDesk");
@@ -502,6 +518,18 @@ int main(int argc, char* argv[]) {
     if (result != InstanceResult::kAcquired)
       return ExitForExistingInstance(result, !login_launch);
   }
+#ifdef __APPLE__
+  // launchd may start the Aqua job before the login-window host has drained.
+  // Wait only on automatic launch, while holding the normal launcher lease.
+  if (login_launch) {
+    std::string reason;
+    for (int attempt = 0; attempt < 100; ++attempt) {
+      if (client_instance.TryAcquire(InstanceRole::kClient, reason) !=
+          InstanceResult::kAlreadyRunning) break;
+      usleep(100000);
+    }
+  }
+#endif
   const auto result = AcquireInstance(client_instance, InstanceRole::kClient);
   if (result != InstanceResult::kAcquired)
     return ExitForExistingInstance(result, !child && !login_launch);

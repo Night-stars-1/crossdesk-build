@@ -163,6 +163,7 @@ cat > build_pkg_resources/welcome.html <<EOF
 <body>
     <h1>欢迎安装 ${INSTALLER_TITLE}</h1>
     <p>CrossDesk 需要 macOS ${MACOS_MIN_VERSION} 或更高版本，将安装到“应用程序”文件夹。</p>
+    <p>首次安装会为当前登录的本地用户开启“开机自启”。完成系统授权并配置好远程访问后，可在 Mac 重启后的登录窗口连接。文件保险箱（FileVault）须先解锁。关闭 CrossDesk 设置中的“开机自启”即可停用登录前访问。</p>
     <p>安装包自带虚拟麦克风。要在这台 Mac 上使用控制端的麦克风，请在会议或录音应用中选择 CrossDesk Microphone。</p>
     <p>首次启动时，CrossDesk 会引导你在系统设置中授予必要权限，包括辅助功能、录屏与系统录音等。</p>
     <p>正式签名版本正常升级时会保留已有权限。从未签名或 ad-hoc 旧版升级后，请退出旧版并启动新版。新版会迁移当前用户的录屏与辅助功能授权，并引导你重新授权。如需重试，可在 CrossDesk 的“设置 → 常规 → 隐私保护”中点击“管理系统权限”。</p>

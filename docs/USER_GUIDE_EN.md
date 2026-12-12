@@ -35,6 +35,12 @@ Both contain the same complete application, replace each other and preserve user
 
 To check permission status in CrossDesk, open **Settings → General → Privacy → Manage system permissions**. If the screen stays black or remote input stops working after an upgrade, see [macOS permission repair](FAQ.md#repair-macos-permissions).
 
+**Remote access before macOS sign-in** is included by default with this build's `.pkg`. Install from the intended local account's desktop. The installer binds the first package installation to that account and turns on **Auto Start**. Updates preserve the account and its startup preference. On a new Mac, open CrossDesk once, verify that the device ID is online and grant the system permissions. Existing installations use the same ID, access password, server and trusted device policy.
+
+At the macOS login window, connect by ID for screen, keyboard and mouse access. Sign in to macOS normally, then reconnect to the same ID for full desktop features. Turning off **Auto Start** or selecting **IP direct only** disables pre-login access.
+
+CrossDesk cannot run at the FileVault preboot unlock screen. The login window needs network access, the existing identity files in the default profile directories, and macOS permission to record the screen and use Accessibility in that session. Check `~/Library/Logs/CrossDesk/loginwindow/` in the bound account for diagnostics.
+
 The same dialog shows whether the built-in virtual microphone is installed on the host Mac. [Set up the microphone on macOS](#macos-virtual-microphone)
 
 <a id="quick-start"></a>

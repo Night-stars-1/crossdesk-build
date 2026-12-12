@@ -970,10 +970,23 @@ int ConfigCenter::GetDefaultSignalServerPort() const {
 
 bool ConfigCenter::IsSelfHosted() const { return enable_self_hosted_; }
 
+#ifdef __APPLE__
+bool ConfigCenter::HasLoginHostSettings() const {
+  // Missing keys in a truncated INI must never select the public server or
+  // disable a restriction by falling back to the desktop's first-run defaults.
+  for (const char* key : {"enable_self_hosted", "ip_direct_only", "trusted_devices_only"}) {
+    const char* value = ini_->GetValue(section_, key, "");
+    if (std::strcmp(value, "true") != 0 && std::strcmp(value, "false") != 0)
+      return false;
+  }
+  return !IsIpDirectOnly() && IsEnableAutostart();
+}
+#endif
+
 bool ConfigCenter::IsEnableAutostart() const {
 #ifdef _WIN32
   return IsServiceAutostartEnabled();
-#elif defined(__linux__) && !defined(__OHOS__)
+#elif defined(__APPLE__) || (defined(__linux__) && !defined(__OHOS__))
   // Uninstalling or desktop startup settings can remove the registration while
   // leaving config.ini intact. Report the actual entry, not the saved intent.
   return IsAutostartEnabled("CrossDesk");

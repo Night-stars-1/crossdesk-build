@@ -23,7 +23,7 @@
 #include <fcntl.h>
 #include <unistd.h>
 #endif
-#if defined(__linux__) && !defined(__OHOS__)
+#if defined(__APPLE__) || (defined(__linux__) && !defined(__OHOS__))
 #include <sys/stat.h>
 #endif
 
@@ -37,7 +37,7 @@
 namespace crossdesk {
 namespace {
 
-#if defined(__linux__) && !defined(__OHOS__)
+#if defined(__APPLE__) || (defined(__linux__) && !defined(__OHOS__))
 constexpr const char *kCredentialCacheNames[] = {
     "secure_cache_v3.enc", "secure_cache_v2.enc", "secure_cache.enc"};
 
@@ -53,6 +53,9 @@ bool RestrictCachePermissions(const std::filesystem::path &path,
     if (fstat(fd, &info) != 0) {
       error = errno;
     } else if (info.st_uid != geteuid() ||
+#ifdef __APPLE__
+               (!directory && info.st_nlink != 1) ||
+#endif
                (directory ? !S_ISDIR(info.st_mode) : !S_ISREG(info.st_mode))) {
       error = EPERM;
     } else {
@@ -94,6 +97,15 @@ bool ReadCredentialCache(const std::filesystem::path &path, void *data,
     close(fd);
     CacheReadError(path, EINVAL);
   }
+#ifdef __APPLE__
+  // Older Mac clients wrote files with the user's umask. Never consume
+  // another user's cache or a credential that others can modify.
+  if (info.st_uid != getuid() || info.st_nlink != 1 || (info.st_mode & 0022) ||
+      info.st_size != static_cast<off_t>(size)) {
+    close(fd);
+    CacheReadError(path, EPERM);
+  }
+#endif
   size_t received = 0;
   while (received < size) {
     const auto count =
@@ -110,7 +122,9 @@ bool ReadCredentialCache(const std::filesystem::path &path, void *data,
   close(fd);
   return received == size;
 }
+#endif
 
+#if defined(__linux__) && !defined(__OHOS__)
 bool HasExistingCredentialCache(const std::filesystem::path &directory) {
   for (const char *name : kCredentialCacheNames) {
     const auto path = directory / name;
@@ -191,7 +205,7 @@ bool WriteFileAtomically(const std::filesystem::path &target,
     if (ec) {
       return false;
     }
-#if defined(__linux__) && !defined(__OHOS__)
+#if defined(__APPLE__) || (defined(__linux__) && !defined(__OHOS__))
     if (!RestrictCachePermissions(parent, true)) return false;
 #endif
   }
@@ -209,7 +223,7 @@ bool WriteFileAtomically(const std::filesystem::path &target,
   const std::filesystem::path temporary = TemporaryPathFor(target);
 #if defined(_WIN32)
   FILE *file = _wfopen(temporary.c_str(), L"wb");
-#elif defined(__linux__) && !defined(__OHOS__)
+#elif defined(__APPLE__) || (defined(__linux__) && !defined(__OHOS__))
   // Set permissions before writing any secret, including under umask(0000).
   // Exclusive creation also prevents following/reusing a pre-existing temp file.
   const int fd = open(temporary.c_str(),
@@ -263,6 +277,7 @@ int SettingsManager::Save() {
 }
 
 int SettingsManager::SaveLocked() {
+  if (owner_.IsMacLoginWindowHost()) return -1;
   CopyString(cache_v2_.client_id_with_password,
              owner_.client_id_with_password_);
   std::memcpy(cache_v2_.key, owner_.aes128_key_, sizeof(owner_.aes128_key_));
@@ -371,10 +386,40 @@ std::string SettingsManager::ActiveIdentity() const {
              : cache_v2_.client_id_with_password;
 }
 
+#ifdef __APPLE__
+bool SettingsManager::LoadExistingHost() {
+  if (!owner_.IsMacLoginWindowHost() || !owner_.config_center_ ||
+      owner_.config_center_->IsIpDirectOnly()) return false;
+  const auto [self_hosted, server, port] = GetSignalServerSettings(*owner_.config_center_);
+  MiniRtcSignalServerAddress parsed{};
+  if (port < 1 || port > 65535 || server.size() >= sizeof(owner_.params_.signal_server_ip) ||
+      MiniRtcParseSignalServerAddress(server.data(), server.size(), &parsed) != 0 ||
+      (parsed.port && parsed.port != port)) return false;
+
+  // No migration, registration, or password recovery in the login session.
+  // A stale legacy cache must never restore a superseded access password.
+  CacheV3 saved{};
+  try {
+    if (!ReadCredentialCache(owner_.cache_path_ + "/secure_cache_v3.enc",
+                             &saved, sizeof(saved))) return false;
+  } catch (const std::system_error&) {
+    return false;
+  }
+  if (!credential_cache::Valid(saved) || saved.pending_identity[0]) return false;
+  const char* identity = self_hosted ? saved.base.self_hosted_id
+                                     : saved.base.client_id_with_password;
+  if (identity[16] || std::strlen(identity) != 16 || identity[9] != '@' ||
+      std::strspn(identity, "0123456789") != 9) return false;
+  std::lock_guard lock(cache_mutex_);
+  ActivateIdentity(identity, self_hosted);
+  return true;
+}
+#endif
+
 int SettingsManager::Load() {
   std::unique_lock<std::mutex> lock(cache_mutex_);
 
-#if defined(__linux__) && !defined(__OHOS__)
+#if defined(__APPLE__) || (defined(__linux__) && !defined(__OHOS__))
   // Migrate all generations in place, even when only v3 is used. A chmod
   // failure must not turn a readable identity into a missing/invalid cache.
   RestrictCachePermissions(owner_.cache_path_, true);

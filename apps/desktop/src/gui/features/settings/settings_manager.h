@@ -23,6 +23,10 @@ public:
 
   int Save();
   int Load();
+#ifdef __APPLE__
+  // LoginWindow may only reuse an already committed desktop identity.
+  bool LoadExistingHost();
+#endif
   std::string ActiveIdentity() const;
   bool ApplyHostIdentity(const std::string& identity, bool self_hosted);
 

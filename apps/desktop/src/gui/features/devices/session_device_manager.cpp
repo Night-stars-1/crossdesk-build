@@ -750,7 +750,7 @@ void SessionDeviceManager::UpdateInteractions(bool window_shortcut_in_progress) 
 
   // Restore the previous session's modes and apply the new controller's saved
   // selections before starting capture or allowing an early input return.
-  owner_.HandleDisplayResolutionChanges();
+  if (!owner_.IsMacLoginWindowHost()) owner_.HandleDisplayResolutionChanges();
 #ifdef _WIN32
   if (owner_.screen_capturer_is_started_ &&
       cursor_capture_dirty_.load(std::memory_order_relaxed)) {

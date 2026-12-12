@@ -123,7 +123,8 @@ int PeerEventHandler::OnSignalExchange(MiniRtcSignalExchangeStage stage, const c
   try {
     return handler->device_login_.Exchange(stage,
         nlohmann::json::parse(message, message + size),
-        handler->owner_.trusted_devices_.get(), response, capacity);
+        handler->owner_.trusted_devices_.get(), response, capacity,
+        handler->owner_.IsMacLoginWindowHost() ? handler->owner_.client_id_ : nullptr);
   } catch (const std::exception&) {
     LOG_ERROR("Device login protocol or identity unavailable");
     return -1;
@@ -349,6 +350,8 @@ void PeerEventHandler::DispatchConnectionStatus(MiniRtcConnectionStatus status,
   if (!callback) return;
   GuiRuntime* runtime = &handler->owner_;
 
+  const bool login_window = runtime->IsMacLoginWindowHost();
+  if (login_window && (!user_id || !user_id_size)) return;
   std::string remote_id = handler->ConnectionKey(user_id, user_id_size);
   const bool disconnected = status == MiniRtcConnectionStatus::MiniRtcConnectionDisconnected ||
                             status == MiniRtcConnectionStatus::MiniRtcConnectionFailed ||
@@ -371,7 +374,8 @@ void PeerEventHandler::DispatchConnectionStatus(MiniRtcConnectionStatus status,
     if (status == MiniRtcConnectionStatus::MiniRtcConnectionConnected) {
       if (!runtime->BeginControllerTrust(remote_id, handler)) return;
       if (connected_at <= 0) connected_at = std::time(nullptr);
-      runtime->BeginDisplayResolutionStartup(remote_id, handler);
+      if (!login_window)
+        runtime->BeginDisplayResolutionStartup(remote_id, handler);
     } else {
       runtime->ForgetControllerTrust(remote_id, handler);
       std::lock_guard lock(runtime->display_resolution_commands_mutex_);
@@ -561,9 +565,11 @@ void PeerEventHandler::DispatchConnectionStatus(MiniRtcConnectionStatus status,
         runtime->disconnect_lock_.Connected(remote_id);
         // Local privacy requires explicit desktop capability. Host info may
         // arrive before Connected; consume that saved capability here.
-        const bool automatic_enable = runtime->privacy_sessions_.Connected(
-            remote_id, runtime->config_center_->IsEnablePrivacyScreen());
-        runtime->ApplyPrivacyAdmission(automatic_enable);
+        if (!login_window) {
+          const bool automatic_enable = runtime->privacy_sessions_.Connected(
+              remote_id, runtime->config_center_->IsEnablePrivacyScreen());
+          runtime->ApplyPrivacyAdmission(automatic_enable);
+        }
       }
       runtime->connection_status_[remote_id] = status;
       runtime->incoming_controllers_changed_ = true;
@@ -606,7 +612,8 @@ void PeerEventHandler::OnNetStatusReport(
 
   if (!handler->IsDirect() && runtime->config_center_->IsIpDirectOnly()) return;
 
-  if (const char* at_pos = handler->IsDirect() ? nullptr : strchr(client_id, '@');
+  if (const char* at_pos = handler->IsDirect() || runtime->IsMacLoginWindowHost()
+                               ? nullptr : strchr(client_id, '@');
       at_pos && strchr(user_id, '-') == nullptr) {
     const std::string id(client_id, at_pos - client_id);
     const std::string password(at_pos + 1);
@@ -700,21 +707,24 @@ std::string GuiRuntime::BuildHostInformation(bool advertise_trust,
     const std::vector<DisplayResolutionPreference>& preferences) {
   auto action = MakeHostInformation(GetHostName(), devices_.host_display_list(),
       UserSessionFeaturesAvailable(), CROSSDESK_VERSION, kClientPlatform);
-  action.display_resolutions = QueryHostDisplayResolutions();
-  action.preferred_display_resolutions = preferences;
+  const bool login_window = IsMacLoginWindowHost();
+  if (!login_window) {
+    action.display_resolutions = QueryHostDisplayResolutions();
+    action.preferred_display_resolutions = preferences;
+  }
   action.i.supports_video_settings = true;
 #ifndef __OHOS__
   action.i.supports_microphone = UserSessionFeaturesAvailable();
 #endif
   action.i.supports_high_frame_rate = ScreenCapturer::kSupportsHighFrameRate;
-  action.i.supports_video_codec_status = true;
+  action.i.supports_video_codec_status = !login_window;
   action.i.supports_text_input = devices_.SupportsTextInput();
-  action.i.supports_native_touch = devices_.SupportsNativeTouch();
+  action.i.supports_native_touch = !login_window && devices_.SupportsNativeTouch();
   action.i.supports_relative_mouse = HostSupportsRelativeMouse();
-  action.i.supports_deskhub_preview = true;
-  action.i.supports_deskhub_resolution = true;
-  action.i.supports_deskhub_fps15 = true;
-  action.i.supports_deskhub_bandwidth = true;
+  action.i.supports_deskhub_preview = !login_window;
+  action.i.supports_deskhub_resolution = !login_window;
+  action.i.supports_deskhub_fps15 = !login_window;
+  action.i.supports_deskhub_bandwidth = !login_window;
   action.i.supports_file_browser = UserSessionFeaturesAvailable();
 #ifndef __OHOS__
   action.i.supports_file_clipboard = UserSessionFeaturesAvailable();

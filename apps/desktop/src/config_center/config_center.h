@@ -128,6 +128,9 @@ class ConfigCenter {
   int GetDefaultSignalServerPort() const;
   bool IsSelfHosted() const;
   bool IsEnableAutostart() const;
+#ifdef __APPLE__
+  bool HasLoginHostSettings() const;
+#endif
   bool IsEnableDaemon() const;
   bool IsEnablePrivacyScreen() const;
   bool IsPrivacyLocalUnlockAllowed() const;

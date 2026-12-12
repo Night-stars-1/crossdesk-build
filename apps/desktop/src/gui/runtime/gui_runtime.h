@@ -276,6 +276,13 @@ class GuiRuntime : protected gui_detail::GuiState {
   PrivacyController privacy_;
   // Set before initializing callbacks; immutable for the process lifetime.
   bool unattended_host_ = false;
+  bool IsMacLoginWindowHost() const {
+#ifdef __APPLE__
+    return unattended_host_;
+#else
+    return false;
+#endif
+  }
   bool managed_host_frontend_ = false;
   std::string BuildHostInformation(bool advertise_trust = false,
       const std::vector<DisplayResolutionPreference>& preferences = {});

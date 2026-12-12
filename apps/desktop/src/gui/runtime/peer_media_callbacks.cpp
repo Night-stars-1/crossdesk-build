@@ -280,6 +280,7 @@ void PeerEventHandler::OnReceiveAudioBuffer(
   auto callback = handler->EnterCallback();
   if (!callback || !handler->DataAllowed()) return;
   GuiRuntime* runtime = &handler->owner_;
+  if (runtime->IsMacLoginWindowHost()) return;
   if (src_id && std::string_view(src_id, src_id_size) == kMicrophoneStream) {
     runtime->ReceiveMicrophoneAudio(handler->ConnectionKey(user_id, user_id_size),
                                     handler, data, size);

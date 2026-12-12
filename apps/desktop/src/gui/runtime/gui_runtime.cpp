@@ -255,6 +255,7 @@ bool GuiRuntime::PublishSharedIdentity(bool include_config) {
 int GuiRuntime::CreateConnectionPeer() {
   // The managed frontend peer is a local IPC proxy and never calls MiniRtcInit.
   if (!managed_host_frontend_ && !IdConnectionsAllowed()) return 0;
+  if (IsMacLoginWindowHost() && (!trusted_devices_ || !client_id_[0])) return -1;
   // Tick retries after the old peer's leave notification and socket shutdown.
   if (connection_peer_cleanup_.valid()) return 0;
   {
@@ -280,6 +281,12 @@ int GuiRuntime::CreateConnectionPeer() {
       // when its file is temporarily inaccessible. SettingsManager logs why.
       return -1;
     }
+#elif defined(__APPLE__)
+    // Keep the login host on the identity it validated at startup. The GUI
+    // takes over cache updates, registration and recovery after sign-in.
+    use_cached_id = IsMacLoginWindowHost() ? self_hosted_id_[0] != '\0'
+                                         : settings_.LoadCachedSelfHostedIdentity();
+    if (IsMacLoginWindowHost() && !use_cached_id) return -1;
 #else
     use_cached_id = settings_.LoadCachedSelfHostedIdentity();
 #endif

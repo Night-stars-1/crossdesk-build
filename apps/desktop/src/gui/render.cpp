@@ -15,6 +15,9 @@ Render::Render(std::unique_ptr<ConfigCenter> config)
 Render::~Render() = default;
 
 int Render::Run(bool login_launch) { return application_->Run(login_launch); }
+#ifdef __APPLE__
+int Render::RunMacLoginWindow() { return application_->RunMacLoginWindow(); }
+#endif
 #ifdef _WIN32
 int Render::RunUnattended(void* stop_event, void* heartbeat) {
   return application_->RunUnattended(stop_event, heartbeat);

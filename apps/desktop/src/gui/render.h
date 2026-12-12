@@ -26,6 +26,9 @@ public:
   Render &operator=(const Render &) = delete;
 
   int Run(bool login_launch = false);
+#ifdef __APPLE__
+  int RunMacLoginWindow();
+#endif
 #ifdef _WIN32
   int RunUnattended(void* stop_event, void* heartbeat);
 #endif

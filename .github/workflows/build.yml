@@ -436,6 +436,19 @@ jobs:
 
           ./apps/desktop/scripts/macos/verify_app.sh "${APP_PATH}" "${{ matrix.binary_arch }}" "${EXPECTED_MACOS_SDK}"
 
+          # Exercise the shipped binary and its launchd handoff without
+          # installing any jobs or provisioning remote access on the runner.
+          BIN="${APP_PATH}/Contents/MacOS/CrossDesk"
+          PROFILE="${VERIFY_DIR}/profile"
+          mkdir -p "${PROFILE}"
+          HOME="${PROFILE}" "${BIN}" --macos-prepare-login-host
+          JOB="${PROFILE}/Library/LaunchAgents/CrossDesk.plist"
+          plutil -lint "${JOB}"
+          [[ "$(plutil -extract ProgramArguments.0 raw -o - "${JOB}")" -ef "${BIN}" ]]
+          [[ "$(plutil -extract ProgramArguments.1 raw -o - "${JOB}")" == "--autostart" ]]
+          HOME="${PROFILE}" "${BIN}" --macos-login-window
+          [[ ! -e "${PROFILE}/.cache/CrossDesk/secure_cache_v3.enc" ]]
+
       - name: Notarize and staple macOS installer
         id: macos_notarization
         if: env.MACOS_SIGNING_REQUIRED == 'true'

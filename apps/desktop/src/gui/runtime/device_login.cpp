@@ -7,7 +7,7 @@
 
 namespace crossdesk {
 int DeviceLogin::Exchange(MiniRtcSignalExchangeStage stage, const nlohmann::json& message,
-    const TrustedDevices* identity, char* response, size_t capacity) {
+    const TrustedDevices* identity, char* response, size_t capacity, const char* required_id) {
   auto output = [&](const nlohmann::json& reply) {
     const auto text = reply.dump();
     if (text.empty() || text.size() > capacity) return -1;
@@ -25,6 +25,9 @@ int DeviceLogin::Exchange(MiniRtcSignalExchangeStage stage, const nlohmann::json
         ? std::string{} : message.at("user_id").get<std::string>();
     const auto at = login.find('@');
     request_["user_id"] = login.substr(0, at);
+    // An empty ID requests a new registration. The login-window host must
+    // only ever authenticate as its original, provisioned desktop device.
+    if (required_id && (!*required_id || request_["user_id"] != required_id)) return -1;
     if (at != std::string::npos) password_ = login.substr(at + 1);
     request_["device_key"] = {{"version", 1}, {"public_key", identity->PublicKey()}};
     request_.erase("reconnect_token");

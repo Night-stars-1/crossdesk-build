@@ -9,12 +9,14 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdint>
 #include <cstring>
 #include <filesystem>
 #include <memory>
 #include <mutex>
 #include <shared_mutex>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -41,6 +43,35 @@
 namespace crossdesk {
 
 namespace {
+// The login window can receive input and negotiate video. Gate the complete
+// packet before any desktop RPC handler, including multiplexed Web control.
+bool LoginWindowControlAllowed(std::string_view stream, const char* data,
+                               size_t size) {
+  if (stream != kControlStream && stream != kWebControlStream &&
+      stream != kDataStream && stream != kMouseStream && stream != kKeyboardStream)
+    return false;
+
+  const auto message = nlohmann::json::parse(data, data + size, nullptr, false);
+  if (!message.is_object()) return false;
+  const auto type = message.find("type");
+  if (type == message.end() || !type->is_number_unsigned()) return false;
+  switch (type->get<std::uint64_t>()) {
+    case ControlType::mouse:
+      return stream == kDataStream || stream == kMouseStream ||
+             stream == kKeyboardStream || stream == kWebControlStream;
+    case ControlType::keyboard:
+    case ControlType::keyboard_state:
+      return stream == kKeyboardStream || stream == kWebControlStream;
+    case ControlType::text_input:
+      return stream == kKeyboardStream;
+    case ControlType::display_id:
+    case ControlType::video_settings:
+      return stream == kControlStream || stream == kWebControlStream;
+    default:
+      return false;
+  }
+}
+
 #if _WIN32
 constexpr uint32_t kSecureDesktopInputLogIntervalMs = 2000;
 
@@ -128,10 +159,15 @@ void PeerEventHandler::OnReceiveDataBuffer(
   auto *handler = static_cast<PeerEventHandler *>(user_data);
   if (!handler) return;
   auto callback = handler->EnterCallback();
-  if (!callback || handler->QueueEarlyData(data, size, src_id, src_id_size) ||
+  if (!callback) return;
+  GuiRuntime* runtime = &handler->owner_;
+  const bool login_window = runtime->IsMacLoginWindowHost();
+  if (login_window && (!user_id || !user_id_size || !src_id || !src_id_size ||
+                       !data || !size || size > 128 * 1024))
+    return;
+  if (handler->QueueEarlyData(data, size, src_id, src_id_size) ||
       !handler->DataAllowed())
     return;
-  GuiRuntime* runtime = &handler->owner_;
 
   std::string source_id = std::string(src_id, src_id_size);
   const auto remote_id = handler->ConnectionKey(user_id, user_id_size);
@@ -139,7 +175,11 @@ void PeerEventHandler::OnReceiveDataBuffer(
       runtime->HandleDeviceTrustMessage(remote_id, handler, data, size)) return;
   const auto viewer = runtime->FindRemoteSession(remote_id);
   if (viewer && viewer->peer_events_.get() != handler) return;
-  if (!viewer) {
+  if (login_window) {
+    if (viewer || !runtime->IsAuthorizedController(remote_id) ||
+        !LoginWindowControlAllowed(source_id, data, size))
+      return;
+  } else if (!viewer) {
     const bool trusted = runtime->TrustedControllerAllowed(remote_id);
 #ifdef _WIN32
     if (runtime->unattended_host_ &&
@@ -157,7 +197,8 @@ void PeerEventHandler::OnReceiveDataBuffer(
        source_id == web_clipboard::kStream))
     return;
   // MiniRTC reports the browser's reliable control channel as data-stream.
-  if ((source_id == runtime->control_data_label_ || source_id == kWebControlStream) &&
+  if (!login_window &&
+      (source_id == runtime->control_data_label_ || source_id == kWebControlStream) &&
       runtime->transfers_.HandleBrowser(data, size, handler, remote_id)) return;
   if (source_id == web_clipboard::kStream) {
     runtime->clipboard_.ReceiveWeb(

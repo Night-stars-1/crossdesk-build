@@ -20,7 +20,8 @@ class TrustedDevices;
 class DeviceLogin {
  public:
   int Exchange(MiniRtcSignalExchangeStage stage, const nlohmann::json& message,
-               const TrustedDevices* identity, char* response, size_t capacity);
+               const TrustedDevices* identity, char* response, size_t capacity,
+               const char* required_id = nullptr);
   bool Pending() const { return phase_ != Phase::Idle; }
   bool UsedPassword() const { return used_password_; }
 
