@@ -77,7 +77,27 @@ def release_summary(source_sha):
                                     for key, items in sections.items() if items])
 
 
-def release_notes(summary, tag, downloads):
+def macos_signing_note(version):
+    # A later manual publish must describe the original build, even if the
+    # configured signing identity has changed since that build ran.
+    records = [Path("artifacts") / f"crossdesk-macos-{arch}-{version}" / "macos-signing.txt"
+               for arch in ("x64", "arm64")]
+    if not any(path.exists() for path in records) and os.environ["BUILD_RUN_ID"] != os.environ["GITHUB_RUN_ID"]:
+        return ""  # Older artifacts did not record a signing mode.
+    modes = {path.read_text(encoding="utf-8").strip() for path in records}
+    if len(modes) != 1:
+        raise ValueError("macOS packages have different signing modes or self-signed certificates")
+    mode = modes.pop()
+    if re.fullmatch(r"self-signed [0-9A-F]{40}", mode):
+        return "macOS 应用使用固定的自签名证书，安装包未经 Apple 公证。首次切换签名时可能需要重新授权录屏和辅助功能。"
+    if mode == "developer-id":
+        return "macOS 安装包已使用 Developer ID 签名并通过 Apple 公证。"
+    if mode == "ad-hoc":
+        return "macOS 应用使用临时签名，安装包未签名、未公证。"
+    raise ValueError("Invalid macOS signing record")
+
+
+def release_notes(summary, tag, downloads, macos_note):
     rows = [
         ("windows-x64", "Windows 安装版", "x64"),
         ("windows-x64-portable", "Windows 便携版", "x64"),
@@ -94,8 +114,9 @@ def release_notes(summary, tag, downloads):
     lines = [summary, "", "## 下载", ""]
     if os.environ["BUILD_RUN_ID"] == os.environ["GITHUB_RUN_ID"]:
         windows = "使用测试签名" if os.environ["WINDOWS_TEST_SIGNED"] == "true" else "未签名"
-        macos = "已签名并通过 Apple 公证" if os.environ["MACOS_SIGNED"] == "true" else "未签名、未公证"
-        lines.extend([f"Windows 安装包{windows}，macOS 安装包{macos}。Android APK 使用 Release 签名。", ""])
+        lines.extend([f"Windows 安装包{windows}。Android APK 使用 Release 签名。", ""])
+    if macos_note:
+        lines.extend([macos_note, ""])
     lines.extend(["| 平台 | 安装包 | 架构 |", "| --- | --- | --- |"])
     for key, platform, arch in rows:
         if key in downloads:
@@ -152,6 +173,7 @@ def main():
     if not private_key or not public_key:
         raise ValueError("An update signing key and matching client public key are required")
     files = release_assets(version, android_version, source_sha)
+    macos_note = macos_signing_note(version)
     base = f"{REPO_URL}/releases/download/{tag}/"
     downloads = downloads_for_files(files.values(), base, private_key, public_key, sign_portable=True)
     digests = {entry["filename"]: "sha256:" + entry["sha256"] for entry in downloads.values()}
@@ -176,7 +198,7 @@ def main():
     existing = gh(*view_args, missing="release not found")
     if existing is None:
         notes = Path(os.environ["RUNNER_TEMP"]) / "client-release-notes.md"
-        notes.write_text(release_notes(summary, tag, downloads), encoding="utf-8")
+        notes.write_text(release_notes(summary, tag, downloads, macos_note), encoding="utf-8")
         target = ("--verify-tag",) if ref else ("--target", source_sha)
         gh("release", "create", tag, *repo_args, *target, "--draft",
            "--title", title, "--notes-file", str(notes))

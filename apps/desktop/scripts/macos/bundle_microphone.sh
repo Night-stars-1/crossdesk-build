@@ -4,6 +4,8 @@ set -euo pipefail
 # Build for the native architecture of coreaudiod, including when CrossDesk
 # itself runs under Rosetta. The same component ships in the app and installer.
 script_dir="$(cd "$(dirname "$0")" && pwd)"
+# shellcheck source=signing.sh
+source "$script_dir/signing.sh"
 desktop_dir="$(cd "$script_dir/../.." && pwd)"
 destination="${1:?Expected output package path}"
 stage="$(mktemp -d)"
@@ -16,22 +18,12 @@ xcrun --sdk macosx clang++ -std=c++17 -O2 -bundle -fvisibility=hidden \
     "$desktop_dir/src/platform/macos/virtual_microphone/crossdesk_microphone.cpp" \
     -framework CoreFoundation -framework CoreAudio -o "$driver/Contents/MacOS/CrossDeskMicrophone"
 
-identity="${CROSSDESK_MACOS_SIGN_IDENTITY:--}"
-sign_args=(--force --sign "$identity")
-pkg_args=()
-if [[ "$identity" != "-" ]]; then
-    sign_args+=(--options runtime --timestamp)
-fi
-if [[ -n "${CROSSDESK_MACOS_INSTALLER_IDENTITY:-}" ]]; then
-    pkg_args+=(--sign "$CROSSDESK_MACOS_INSTALLER_IDENTITY" --timestamp)
-fi
-if [[ -n "${CROSSDESK_MACOS_KEYCHAIN:-}" ]]; then
-    sign_args+=(--keychain "$CROSSDESK_MACOS_KEYCHAIN")
-    pkg_args+=(--keychain "$CROSSDESK_MACOS_KEYCHAIN")
-fi
 echo "Signing the virtual microphone driver"
-codesign "${sign_args[@]}" "$driver"
+codesign "${SIGN_ARGS[@]}" "$driver"
 codesign --verify --strict "$driver"
+if [[ "$SIGNING_MODE" == self-signed ]]; then
+    codesign --verify --strict --all-architectures -R="$CERT_REQUIREMENT" "$driver"
+fi
 
 # An AudioServerPlugIn must always be delivered to HAL's fixed search path.
 echo '<plist version="1.0"><array/></plist>' > "$stage/components.plist"
@@ -39,4 +31,4 @@ echo "Building the virtual microphone installer: $destination"
 pkgbuild --root "$stage/root" --component-plist "$stage/components.plist" \
     --identifier cn.crossdesk.microphone.driver --version 1 \
     --install-location /Library/Audio/Plug-Ins/HAL --ownership recommended \
-    ${pkg_args[@]+"${pkg_args[@]}"} "$destination"
+    ${PRODUCT_SIGN_ARGS[@]+"${PRODUCT_SIGN_ARGS[@]}"} "$destination"

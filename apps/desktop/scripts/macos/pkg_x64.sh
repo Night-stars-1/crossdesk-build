@@ -18,25 +18,9 @@ if [[ $# -ne 1 ]]; then
     exit 2
 fi
 
-# For distribution, configure both full Developer ID certificate names.
-# Setting CROSSDESK_MACOS_NOTARY_PROFILE also notarizes and staples the pkg.
-PRODUCT_SIGN_ARGS=()
-if [[ -n "${CROSSDESK_MACOS_INSTALLER_IDENTITY:-}" || -n "${CROSSDESK_MACOS_NOTARY_PROFILE:-}" ||
-      "${CROSSDESK_MACOS_SIGN_IDENTITY:--}" != "-" ]]; then
-    if [[ "${CROSSDESK_MACOS_SIGN_IDENTITY:-}" != "Developer ID Application: "* ||
-          "${CROSSDESK_MACOS_INSTALLER_IDENTITY:-}" != "Developer ID Installer: "* ]]; then
-        echo "Signed packaging requires CROSSDESK_MACOS_SIGN_IDENTITY and CROSSDESK_MACOS_INSTALLER_IDENTITY." >&2
-        exit 1
-    fi
-    if [[ "${CROSSDESK_MACOS_SIGN_IDENTITY##* (}" != "${CROSSDESK_MACOS_INSTALLER_IDENTITY##* (}" ]]; then
-        echo "Application and installer certificates must belong to the same team." >&2
-        exit 1
-    fi
-    PRODUCT_SIGN_ARGS+=(--sign "$CROSSDESK_MACOS_INSTALLER_IDENTITY" --timestamp)
-    if [[ -n "${CROSSDESK_MACOS_KEYCHAIN:-}" ]]; then
-        PRODUCT_SIGN_ARGS+=(--keychain "$CROSSDESK_MACOS_KEYCHAIN")
-    fi
-fi
+# shellcheck source=signing.sh
+source "$SCRIPT_DIR/signing.sh"
+configure_installer_signing
 
 cd "$PROJECT_ROOT"
 
@@ -129,7 +113,7 @@ echo ".app created successfully."
 
 mkdir -p build_pkg_scripts
 install -m 0755 "${SCRIPT_DIR}/autostart_postinstall.sh" build_pkg_scripts/postinstall
-if [[ "${CROSSDESK_MACOS_SIGN_IDENTITY:--}" != "-" ]]; then
+if [[ "$SIGNING_MODE" == developer-id ]]; then
     install -m 0755 "${SCRIPT_DIR}/tcc_migration_preinstall.sh" build_pkg_scripts/preinstall
 fi
 
@@ -164,7 +148,7 @@ cat > build_pkg_resources/welcome.html <<EOF
     <p>首次安装会为当前登录的本地用户开启“开机自启”。完成系统授权并配置好远程访问后，可在 Mac 重启后的登录窗口连接。文件保险箱（FileVault）须先解锁。关闭 CrossDesk 设置中的“开机自启”即可停用登录前访问。</p>
     <p>安装包自带虚拟麦克风。要在这台 Mac 上使用控制端的麦克风，请在会议或录音应用中选择 CrossDesk Microphone。</p>
     <p>首次启动时，CrossDesk 会引导你在系统设置中授予必要权限，包括辅助功能、录屏与系统录音等。</p>
-    <p>正式签名版本正常升级时会保留已有权限。从未签名或 ad-hoc 旧版升级后，请退出旧版并启动新版。新版会迁移当前用户的录屏与辅助功能授权，并引导你重新授权。如需重试，可在 CrossDesk 的“设置 → 常规 → 隐私保护”中点击“管理系统权限”。</p>
+    <p>${PERMISSION_NOTICE}</p>
     <p>安装完成后，请从“应用程序”文件夹启动 CrossDesk。</p>
 </body>
 </html>

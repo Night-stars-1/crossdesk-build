@@ -24,7 +24,9 @@
 
 在“系统设置 → 隐私与安全性”中检查 CrossDesk 的屏幕录制与辅助功能权限。更换应用位置或签名、更新开发构建后，可能需要重新授权并重启应用。
 
-同一团队正式签名且应用标识与签名要求兼容的版本，正常升级通常可以沿用权限。从未签名或 ad-hoc 旧版升级后，退出旧版并启动新版，新版会在后台处理当前用户的辅助功能和录屏权限迁移，再引导重新授权。每项权限的完成状态会单独保存。
+同一团队正式签名且应用标识与签名要求兼容的版本，正常升级通常可以沿用权限。从未签名或 ad-hoc 旧版升级到 Developer ID 版后，退出旧版并启动新版，新版会在后台处理当前用户的辅助功能和录屏权限迁移，再引导重新授权。每项权限的完成状态会单独保存。
+
+[固定自签名版](BUILD.md#自用构建的固定自签名证书)首次切换签名时可能需要重新授权。它不会自动迁移或重置权限。后续更新请使用同一张证书，避免与临时签名包交替安装。
 
 迁移失败或中断时，打开“设置 → 系统权限”，点击“重试权限迁移”。也可选择“稍后”继续使用客户端，受影响的被控功能在授权后启用。若系统设置仍显示已授权但功能异常，彻底退出 CrossDesk，在对应权限列表中移除旧条目后重新添加 `/Applications/CrossDesk.app`，再启动应用。
 
@@ -142,7 +144,9 @@ CrossDesk 会自动选择可用的采集方式，并尝试使用随 Windows 安�
 
 ### Repair macOS permissions
 
-Release upgrades with compatible signing identities normally retain permissions. After upgrading an unsigned or ad-hoc build, quit the old app and launch the new version. It migrates Accessibility and Screen Recording in the background for the current user, then guides you through authorization. Completion is saved separately for each permission.
+Release upgrades with compatible signing identities normally retain permissions. After upgrading an unsigned or ad-hoc build to Developer ID, quit the old app and launch the new version. It migrates Accessibility and Screen Recording in the background for the current user, then guides you through authorization. Completion is saved separately for each permission.
+
+[Self-signed builds](BUILD_EN.md#persistent-self-signing-for-personal-builds) may need fresh grants when you first switch signing identities. They never migrate or reset permissions automatically. Use the same certificate for future updates and avoid switching back to ad-hoc packages.
 
 For failed or interrupted migrations, open **Settings → System permissions** and choose **Retry migration**. Choose **Later** to continue using the client. Affected host features become available after authorization. If access appears enabled while capture or input still fails, quit CrossDesk, remove the old entry from the affected privacy list, add `/Applications/CrossDesk.app` again, and reopen the app.
 

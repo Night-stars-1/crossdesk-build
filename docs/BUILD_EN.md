@@ -80,6 +80,31 @@ Developer ID installers inspect the old app in `preinstall`. For unsigned or ad-
 
 Per-service progress is stored in `~/Library/Application Support/cn.crossdesk.app/PermissionMigration/progress.json` for each user. On first use of this path, the app imports existing progress from the old directory. Completed services and valid grants are preserved. Failed or interrupted services can be retried from **Settings → System permissions → Retry migration**. Choose **Later** to continue using the app while migration is running or needs attention. Affected host features become available after authorization. Failure to record the installer marker is logged and installation continues. For stale grants from earlier installations or changes between certificate signing identities, see [macOS permission repair](FAQ.md#repair-macos-permissions).
 
+### Persistent self-signing for personal builds
+
+Personal builds can use one code signing certificate and private key without an Apple developer account. The app’s [designated requirement](https://developer.apple.com/documentation/technotes/tn3127-inside-code-signing-requirements/) binds `cn.crossdesk.app` to that certificate so macOS can recognize the app across rebuilds. The updater, dynamic libraries and virtual microphone driver use the same identity. The outer `.pkg` remains unsigned and unnotarized. Gatekeeper may warn users. Use Developer ID for public distribution.
+
+1. In Keychain Access, choose **Certificate Assistant → Create a Certificate**, **Self Signed Root** and **Code Signing**. Create it once. Export the certificate with its private key as a password-protected `.p12` and back it up securely outside the repository.
+2. On the build Mac, check that `security find-identity -v -p codesigning` lists the identity and copy its 40-digit hexadecimal fingerprint. Limit certificate trust to code signing on the build machine. Client Macs do not need the private key.
+3. After compiling, package for your architecture. Leave Developer ID and notarization variables unset.
+
+```bash
+export CROSSDESK_MACOS_SELF_SIGNED_SHA1='replace with the 40-digit certificate fingerprint'
+./apps/desktop/scripts/macos/pkg_arm64.sh 1.4.3  # Use pkg_x64.sh for Intel.
+```
+
+For GitHub Actions, add the following settings under **Settings → Secrets and variables → Actions**. Use the signing certificate’s SHA-1 fingerprint here. The app’s CDHash changes with each build.
+
+| Type | Name | Value |
+| --- | --- | --- |
+| Secret | `MACOS_SELF_SIGNED_P12_BASE64` | Base64 of the encrypted P12 containing only that certificate and private key |
+| Secret | `MACOS_SELF_SIGNED_P12_PASSWORD` | P12 export password |
+| Variable | `MACOS_SELF_SIGNED_SHA1` | 40 hexadecimal digits of the certificate fingerprint without colons |
+
+Once configured, `Night-stars-1/crossdesk-build` automatically self-signs default branch builds and `v*` tags. For other branches, enable `self_sign_macos` manually on trusted revisions. Incomplete configuration, a certificate mismatch or failed verification stops the build. Both architecture artifacts include `macos-signing.txt` so the release job can compare signing modes and fingerprints. Never generate a new certificate on each run.
+
+Have local access to the host when switching from ad-hoc signing. Quit the old app, launch `/Applications/CrossDesk.app` and grant permissions when requested. Self-signed builds never reset permissions automatically. For stale grants, see [macOS permission repair](FAQ.md#repair-macos-permissions). On the next upgrade, compare the identifier and certificate in `codesign --display -r - /Applications/CrossDesk.app`, then connect to verify screen capture and input.
+
 ### Developer ID signing and notarization
 
 By default, packaging uses ad-hoc app signatures and leaves the installer unsigned for local development. For distribution, install both `Developer ID Application` and `Developer ID Installer` certificates and their private keys from the same team in your keychain. Configure their full names and your team ID:
@@ -113,7 +138,7 @@ Set `CROSSDESK_MACOS_KEYCHAIN` to use a custom keychain containing both signing 
 
 ### Signing and notarization in GitHub Actions
 
-The [Build and Release workflow](../.github/workflows/build.yml) automatically signs, notarizes and staples macOS installers for `v*` release tags. Manual runs can enable `sign_macos`; ordinary branch pushes and unchecked manual runs retain ad-hoc signing. Each architecture is processed on its own runner. Signed builds upload their normal artifacts only after notarization and Gatekeeper verification succeed; missing secrets or notarization failures block publication.
+The [build workflow](../.github/workflows/build.yml) enables Developer ID automatically on upstream `v*` tags. Enable `sign_macos` manually to use Developer ID and notarization. This overrides automatic self-signing and cannot be combined with `self_sign_macos`. Builds with no selected identity or automatic signing use ad-hoc signing. Developer ID builds upload their normal artifacts only after notarization and Gatekeeper verification succeed.
 
 In **Keychain Access → My Certificates**, export the `Developer ID Application` and `Developer ID Installer` identities **with their private keys** into two `.p12` files, using the same export password for both. A `.cer` file alone is insufficient. Keep these files outside the repository, for example `~/Downloads/crossdesk-application.p12` and `~/Downloads/crossdesk-installer.p12`.
 

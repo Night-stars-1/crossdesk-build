@@ -11,6 +11,10 @@ xcuserdata/
 # MacOS Cache
 .DS_Store
 
+# Local signing identities contain private keys
+*.p12
+*.pfx
+
 # VSCode cache
 .vscode
 

@@ -3,3 +3,5 @@
 *.lua linguist-language=Xmake
 deps/thirdparty/slint/patches/*.patch text eol=lf whitespace=-blank-at-eol
 apps/harmony/desktop-port/*.patch text eol=lf whitespace=-blank-at-eol
+apps/desktop/scripts/macos/*.sh text eol=lf
+.github/scripts/setup_macos_signing.sh text eol=lf

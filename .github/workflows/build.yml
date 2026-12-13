@@ -27,7 +27,12 @@ on:
         type: boolean
         default: false
       sign_macos:
-        description: "Sign and notarize macOS installers."
+        description: "Use Apple Developer ID and notarize macOS installers."
+        required: false
+        type: boolean
+        default: false
+      self_sign_macos:
+        description: "Use the pinned self-signed app certificate. Automatic on configured crossdesk-build default branch and v* tags."
         required: false
         type: boolean
         default: false
@@ -56,6 +61,7 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       version: ${{ steps.version.outputs.version }}
+      macos_signing: ${{ steps.macos_signing.outputs.mode }}
       # Compile caches restart weekly so unused objects cannot accumulate.
       compile_cache_epoch: ${{ steps.version.outputs.compile_cache_epoch }}
     # Resolve the date once for every desktop build and the release job.
@@ -63,6 +69,32 @@ jobs:
       - uses: actions/checkout@v5
       - name: Check shared client version
         run: python3 scripts/version.py check client
+      - name: Resolve macOS signing mode
+        id: macos_signing
+        shell: bash
+        env:
+          DEVELOPER_ID: ${{ (github.repository != 'Night-stars-1/crossdesk-build' && startsWith(github.ref, 'refs/tags/v')) || (github.event_name == 'workflow_dispatch' && inputs.sign_macos) }}
+          SELF_SIGN: ${{ github.event_name == 'workflow_dispatch' && inputs.self_sign_macos }}
+          AUTO_SELF_SIGN: ${{ github.repository == 'Night-stars-1/crossdesk-build' && (startsWith(github.ref, 'refs/tags/v') || (github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch)) }}
+          SELF_SIGNED_SHA1: ${{ vars.MACOS_SELF_SIGNED_SHA1 }}
+          HAS_SELF_SIGNING_KEYS: ${{ secrets.MACOS_SELF_SIGNED_P12_BASE64 != '' || secrets.MACOS_SELF_SIGNED_P12_PASSWORD != '' }}
+        run: |
+          mode=ad-hoc
+          if [[ "$DEVELOPER_ID" == true ]]; then
+            if [[ "$SELF_SIGN" == true ]]; then
+              echo "::error::Developer ID and self-signing cannot be combined."
+              exit 1
+            fi
+            mode=developer-id
+          elif [[ "$SELF_SIGN" == true || ( "$AUTO_SELF_SIGN" == true && ( -n "$SELF_SIGNED_SHA1" || "$HAS_SELF_SIGNING_KEYS" == true ) ) ]]; then
+            if [[ ! "$SELF_SIGNED_SHA1" =~ ^[0-9a-fA-F]{40}$ ]]; then
+              echo "::error::Set MACOS_SELF_SIGNED_SHA1 to the 40-digit certificate fingerprint."
+              exit 1
+            fi
+            mode=self-signed
+          fi
+          echo "macOS signing mode: $mode"
+          echo "mode=$mode" >> "$GITHUB_OUTPUT"
       - name: Resolve desktop version
         id: version
         shell: bash
@@ -300,7 +332,7 @@ jobs:
       VERSION_NUM: ${{ needs.prepare-version.outputs.version }}
       MACOSX_DEPLOYMENT_TARGET: "14.0"
       EXPECTED_MACOS_SDK: "26.5"
-      MACOS_SIGNING_REQUIRED: ${{ (github.repository != 'Night-stars-1/crossdesk-build' && startsWith(github.ref, 'refs/tags/v')) || (github.event_name == 'workflow_dispatch' && inputs.sign_macos) }}
+      MACOS_SIGNING_MODE: ${{ needs.prepare-version.outputs.macos_signing }}
       XMAKE_PACKAGES_KEY: macos-${{ matrix.cache-key }}-xmake-packages-v1
       COMPILE_CACHE_KEY: macos-${{ matrix.cache-key }}-compile-v1-${{ needs.prepare-version.outputs.compile_cache_epoch }}
       # Outside the checkout: the build records whether the work tree is clean.
@@ -323,8 +355,19 @@ jobs:
             package_script: ./apps/desktop/scripts/macos/pkg_arm64.sh
 
     steps:
-      - name: Validate macOS signing secrets
-        if: env.MACOS_SIGNING_REQUIRED == 'true'
+      - name: Validate self-signing configuration
+        if: env.MACOS_SIGNING_MODE == 'self-signed'
+        shell: bash
+        env:
+          CONFIGURED: ${{ secrets.MACOS_SELF_SIGNED_P12_BASE64 != '' && secrets.MACOS_SELF_SIGNED_P12_PASSWORD != '' }}
+        run: |
+          if [[ "$CONFIGURED" != true ]]; then
+            echo "::error::Configure MACOS_SELF_SIGNED_P12_BASE64 and MACOS_SELF_SIGNED_P12_PASSWORD before self-signing."
+            exit 1
+          fi
+
+      - name: Validate Developer ID signing secrets
+        if: env.MACOS_SIGNING_MODE == 'developer-id'
         shell: bash
         env:
           MACOS_APP_CERTIFICATE_P12_BASE64: ${{ secrets.MACOS_APP_CERTIFICATE_P12_BASE64 }}
@@ -411,7 +454,7 @@ jobs:
 
       - name: Import Developer ID certificates and notarization credentials
         id: macos_signing
-        if: env.MACOS_SIGNING_REQUIRED == 'true'
+        if: env.MACOS_SIGNING_MODE == 'developer-id'
         shell: bash
         env:
           MACOS_APP_CERTIFICATE_P12_BASE64: ${{ secrets.MACOS_APP_CERTIFICATE_P12_BASE64 }}
@@ -422,12 +465,29 @@ jobs:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: bash .github/scripts/setup_macos_signing.sh
 
+      - name: Import the pinned self-signed code signing certificate
+        id: self_signing
+        if: env.MACOS_SIGNING_MODE == 'self-signed'
+        timeout-minutes: 2
+        shell: bash
+        env:
+          MACOS_APP_CERTIFICATE_P12_BASE64: ${{ secrets.MACOS_SELF_SIGNED_P12_BASE64 }}
+          MACOS_P12_PASSWORD: ${{ secrets.MACOS_SELF_SIGNED_P12_PASSWORD }}
+          MACOS_SELF_SIGNED_SHA1: ${{ vars.MACOS_SELF_SIGNED_SHA1 }}
+          SIGNING_RUNNER: ${{ runner.environment }}
+        run: bash .github/scripts/setup_macos_signing.sh
+
       - name: Package CrossDesk app
         id: macos_package
         timeout-minutes: 10
         run: |
           chmod +x ${{ matrix.package_script }}
           ${{ matrix.package_script }} ${VERSION_NUM}
+
+      - name: Remove self-signing key and temporary trust before verifying the package
+        if: always() && env.MACOS_SIGNING_MODE == 'self-signed' && steps.self_signing.outcome != 'skipped'
+        shell: bash
+        run: bash .github/scripts/setup_macos_signing.sh cleanup
 
       - name: Verify packaged app
         shell: bash
@@ -444,6 +504,10 @@ jobs:
           fi
 
           ./apps/desktop/scripts/macos/verify_app.sh "${APP_PATH}" "${{ matrix.binary_arch }}" "${EXPECTED_MACOS_SDK}"
+          if [[ "$MACOS_SIGNING_MODE" == self-signed ]]; then
+            DRIVER="$(find "${VERIFY_DIR}/expanded" -type d -name 'CrossDeskMicrophone.driver' -print -quit)"
+            codesign --verify --strict --all-architectures -R="certificate leaf = H\"${CROSSDESK_MACOS_SELF_SIGNED_SHA1}\"" "$DRIVER"
+          fi
 
           # Exercise the shipped binary and its launchd handoff without
           # installing any jobs or provisioning remote access on the runner.
@@ -460,7 +524,7 @@ jobs:
 
       - name: Notarize and staple macOS installer
         id: macos_notarization
-        if: env.MACOS_SIGNING_REQUIRED == 'true'
+        if: env.MACOS_SIGNING_MODE == 'developer-id'
         timeout-minutes: 65
         shell: bash
         env:
@@ -471,8 +535,13 @@ jobs:
           bash ./apps/desktop/scripts/macos/notarize_pkg.sh \
             "crossdesk-macos-${{ matrix.arch }}-${VERSION_NUM}.pkg"
 
+      - name: Remove Developer ID signing credentials
+        if: always() && env.MACOS_SIGNING_MODE == 'developer-id' && steps.macos_signing.outcome != 'skipped'
+        shell: bash
+        run: bash .github/scripts/setup_macos_signing.sh cleanup
+
       - name: Upload macOS notarization diagnostics
-        if: always() && env.MACOS_SIGNING_REQUIRED == 'true'
+        if: always() && env.MACOS_SIGNING_MODE == 'developer-id'
         uses: actions/upload-artifact@v6
         with:
           name: macos-notarization-${{ matrix.arch }}-${{ env.VERSION_NUM }}
@@ -481,7 +550,7 @@ jobs:
           retention-days: 14
 
       - name: Preserve signed installer after notarization failure
-        if: failure() && env.MACOS_SIGNING_REQUIRED == 'true' && steps.macos_package.outcome == 'success'
+        if: failure() && env.MACOS_SIGNING_MODE == 'developer-id' && steps.macos_package.outcome == 'success'
         uses: actions/upload-artifact@v6
         with:
           name: macos-pending-notarization-${{ matrix.arch }}-${{ env.VERSION_NUM }}
@@ -489,24 +558,24 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+      - name: Record verified macOS signing mode for later releases
+        shell: bash
+        run: |
+          echo "${MACOS_SIGNING_MODE}${CROSSDESK_MACOS_SELF_SIGNED_SHA1:+ $CROSSDESK_MACOS_SELF_SIGNED_SHA1}" > macos-signing.txt
+
       - name: Upload build artifacts
         uses: actions/upload-artifact@v6
         with:
           name: crossdesk-macos-${{ matrix.arch }}-${{ env.VERSION_NUM }}
-          path: crossdesk-macos-${{ matrix.arch }}-${{ env.VERSION_NUM }}.pkg
+          path: |
+            crossdesk-macos-${{ matrix.arch }}-${{ env.VERSION_NUM }}.pkg
+            macos-signing.txt
           if-no-files-found: error
 
       - name: Move files to release dir
         run: |
           mkdir -p release
           cp crossdesk-macos-${{ matrix.arch }}-${{ env.VERSION_NUM }}.pkg release/
-
-      - name: Remove macOS signing credentials
-        if: always() && env.MACOS_SIGNING_REQUIRED == 'true'
-        shell: bash
-        run: |
-          security delete-keychain "${RUNNER_TEMP}/crossdesk-macos-signing/signing.keychain-db" 2>/dev/null || true
-          rm -rf "${RUNNER_TEMP:?}/crossdesk-macos-signing"
 
   # Android (also available as a standalone workflow)
   build-android:
@@ -782,7 +851,6 @@ jobs:
       version: ${{ needs.prepare-version.outputs.version }}
       android_version: ${{ needs.build-android.outputs.version }}
       release_tag: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || needs.prepare-version.outputs.version }}
-      macos_signed: ${{ github.event_name == 'workflow_dispatch' && inputs.sign_macos }}
       windows_test_signed: ${{ github.event_name == 'workflow_dispatch' && inputs.sign_windows_test }}
 
   release:
@@ -846,8 +914,8 @@ jobs:
           VERSION: ${{ needs.prepare-version.outputs.version }}
         run: |
           mkdir -p release
-          cp artifacts/crossdesk-macos-x64-${{ needs.prepare-version.outputs.version }}/* release/crossdesk-macos-x64-${{ needs.prepare-version.outputs.version }}.pkg
-          cp artifacts/crossdesk-macos-arm64-${{ needs.prepare-version.outputs.version }}/* release/crossdesk-macos-arm64-${{ needs.prepare-version.outputs.version }}.pkg
+          cp artifacts/crossdesk-macos-x64-${{ needs.prepare-version.outputs.version }}/*.pkg release/crossdesk-macos-x64-${{ needs.prepare-version.outputs.version }}.pkg
+          cp artifacts/crossdesk-macos-arm64-${{ needs.prepare-version.outputs.version }}/*.pkg release/crossdesk-macos-arm64-${{ needs.prepare-version.outputs.version }}.pkg
           for ARCH in amd64 arm64; do
             for PACKAGE in crossdesk crossdesk-virtual-desktop-xfce; do
               FILE="${PACKAGE}-linux-${ARCH}-${{ needs.prepare-version.outputs.version }}.deb"

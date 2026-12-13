@@ -80,6 +80,31 @@ Developer ID 安装包通过 `preinstall` 检查覆盖前的旧应用。检测�
 
 每项权限的处理进度保存在当前用户的 `~/Library/Application Support/cn.crossdesk.app/PermissionMigration/progress.json`。首次使用新路径时会读取旧目录中的已有进度。已处理或已有效授权的项目会跳过，失败或中断的项目可在“设置 → 系统权限”中点击“重试权限迁移”。迁移处理中及失败时均可选择“稍后”，受影响的被控功能在获得授权后启用。安装器记录迁移状态失败时会写入安装日志并继续安装。已完成安装后遗留的异常授权、更换证书签名身份等情况，参照 [macOS 权限排查](FAQ.md#macos-有连接但黑屏或无法操作键鼠)。
 
+### 自用构建的固定自签名证书
+
+自用版无需 Apple 开发者账号。每次使用同一张代码签名证书和对应私钥，应用的[指定要求](https://developer.apple.com/documentation/technotes/tn3127-inside-code-signing-requirements/)会固定为 `cn.crossdesk.app` 和这张证书的指纹。代码变化后，macOS 仍可识别应用身份。应用、更新器、动态库和虚拟麦克风驱动都使用该证书。外层 `.pkg` 未签名，未经 Apple 公证，Gatekeeper 仍可能提示风险。公开分发请使用 Developer ID。
+
+1. 在“钥匙串访问 → 证书助理 → 创建证书”中选择“自签名根证书”和“代码签名”。只创建一次。将这张证书连同私钥导出为有密码的 `.p12`，在仓库外安全备份。
+2. 在构建用的 Mac 上确认 `security find-identity -v -p codesigning` 列出该身份，复制其 40 位十六进制指纹。只在构建机上配置该证书的代码签名信任。安装客户端的 Mac 无需导入私钥。
+3. 本机完成编译后，按架构运行打包脚本。不要同时设置 Developer ID 或公证参数。
+
+```bash
+export CROSSDESK_MACOS_SELF_SIGNED_SHA1='替换为证书的40位指纹'
+./apps/desktop/scripts/macos/pkg_arm64.sh 1.4.3  # Intel 使用 pkg_x64.sh
+```
+
+使用 GitHub Actions 时，在 **Settings → Secrets and variables → Actions** 配置以下三项。证书的 SHA-1 指纹用于 macOS 签名身份匹配，不能填应用的 CDHash。
+
+| 类型 | 名称 | 内容 |
+| --- | --- | --- |
+| Secret | `MACOS_SELF_SIGNED_P12_BASE64` | 仅包含这张证书和私钥的加密 P12 的 Base64 |
+| Secret | `MACOS_SELF_SIGNED_P12_PASSWORD` | P12 导出密码 |
+| Variable | `MACOS_SELF_SIGNED_SHA1` | 同一证书的 40 位十六进制指纹，不含冒号 |
+
+`Night-stars-1/crossdesk-build` 的默认分支和 `v*` 标签配置后自动自签名。其他分支可在可信提交上手动勾选 `self_sign_macos`。缺少部分配置、证书与指纹不符或验签失败都会阻止构建。两种架构的 `macos-signing.txt` 会随 Actions 产物保存，发布时核对签名模式和指纹。切勿在每次运行时重新生成证书。
+
+从临时签名切换时，请先确保能在被控 Mac 本机操作，退出旧版并从 `/Applications/CrossDesk.app` 启动新版，按系统提示授权。自签名版不会自动重置权限。若开关已打开但仍然无效，参照 [macOS 权限排查](FAQ.md#macos-有连接但黑屏或无法操作键鼠)。再次升级后用 `codesign --display -r - /Applications/CrossDesk.app` 确认证书指纹和标识未变，再实际连接验证画面和键鼠控制。
+
 ### Developer ID 签名与公证
 
 默认打包对应用使用 ad-hoc 签名，不签名安装包，适用于本地开发。对外分发时，需要在钥匙串安装同一团队的 `Developer ID Application`、`Developer ID Installer` 证书及对应私钥，并设置以下环境变量（替换证书名称与团队 ID）：
@@ -113,7 +138,7 @@ CROSSDESK_MACOS_NOTARY_PROFILE=crossdesk-notary \
 
 ### GitHub Actions 自动签名与公证
 
-[Build and Release 工作流](../.github/workflows/build.yml) 对 `v*` 发布标签自动启用 macOS 签名、公证与票据附加；手动运行时可勾选 `sign_macos`。普通分支推送及未勾选的手动构建沿用 ad-hoc 签名。两种架构均在各自 runner 上完成处理，只有公证及 Gatekeeper 校验成功的签名构建才上传正式产物；缺少 Secrets 或公证失败会阻止发布。
+[构建工作流](../.github/workflows/build.yml) 在上游仓库的 `v*` 标签上自动启用 Developer ID。手动勾选 `sign_macos` 会选择 Developer ID 和 Apple 公证，优先于默认分支的自动自签名，不能同时勾选 `self_sign_macos`。未选择任何证书且未配置自动签名时使用 ad-hoc 临时签名。Developer ID 构建通过公证及 Gatekeeper 校验后才上传正式产物。
 
 先在本机“钥匙串访问 → 我的证书”中，分别将 `Developer ID Application` 和 `Developer ID Installer` **连同对应私钥**导出为两个 `.p12` 文件，并为这两个文件设置相同的导出密码。只有 `.cer` 证书文件不能用于 CI 签名。文件保存在工程之外，例如 `~/Downloads/crossdesk-application.p12` 和 `~/Downloads/crossdesk-installer.p12`。
 

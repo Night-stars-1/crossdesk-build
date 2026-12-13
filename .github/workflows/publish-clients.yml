@@ -15,9 +15,6 @@ on:
       release_tag:
         type: string
         required: true
-      macos_signed:
-        type: boolean
-        default: false
       windows_test_signed:
         type: boolean
         default: false
@@ -58,7 +55,6 @@ jobs:
       ANDROID_VERSION: ${{ inputs.android_version || inputs.version }}
       RELEASE_TAG: ${{ inputs.release_tag }}
       BUILD_RUN_ID: ${{ inputs.build_run_id || github.run_id }}
-      MACOS_SIGNED: ${{ inputs.macos_signed == true }}
       WINDOWS_TEST_SIGNED: ${{ inputs.windows_test_signed == true }}
     steps:
       - uses: actions/checkout@v5

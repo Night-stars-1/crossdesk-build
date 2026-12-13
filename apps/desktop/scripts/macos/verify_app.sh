@@ -7,6 +7,9 @@ if [[ $# -lt 2 || $# -gt 3 ]]; then
 fi
 
 APP_BUNDLE="$1"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=signing.sh
+source "$SCRIPT_DIR/signing.sh"
 EXPECTED_ARCH="$2"
 EXPECTED_SDK_VERSION="${3:-}"
 APP_EXECUTABLE="$APP_BUNDLE/Contents/MacOS/CrossDesk"
@@ -135,11 +138,31 @@ fi
 
 codesign --verify --deep --strict --verbose=2 "$APP_BUNDLE"
 
+if [[ -n "${MACOS_SIGNING_MODE:-}" && "$MACOS_SIGNING_MODE" != "$SIGNING_MODE" ]]; then
+    echo "Expected $MACOS_SIGNING_MODE signing, configured $SIGNING_MODE." >&2
+    exit 1
+fi
+
 # A distribution build must not silently fall back to an ad-hoc/development
 # identity, omit a secure timestamp, or leave its updater/runtime unsigned.
 APP_SIGNATURE="$(codesign --display --verbose=4 "$APP_BUNDLE" 2>&1)"
-if [[ "${CROSSDESK_MACOS_SIGN_IDENTITY:--}" != "-" ||
-      "$APP_SIGNATURE" == *"Authority=Developer ID Application: "* ]]; then
+if [[ "$SIGNING_MODE" == self-signed ]]; then
+    codesign --verify --strict --verbose=2 -R="$APP_REQUIREMENT" "$APP_BUNDLE"
+    # Checking the signer alone would miss a per-build designated requirement.
+    # Check the actual embedded rule that macOS sees on the next upgrade.
+    REQUIREMENT="$(codesign --display -r - "$APP_BUNDLE" 2>&1 | sed -n 's/^designated => //p')"
+    if [[ "$REQUIREMENT" != *"cn.crossdesk.app"* || "$REQUIREMENT" == *cdhash* ]] ||
+       ! grep -Fiq "$SELF_SIGNED_SHA1" <<< "$REQUIREMENT"; then
+        echo "Unexpected designated requirement: $REQUIREMENT" >&2
+        exit 1
+    fi
+    echo "Verified self-signed app requirement: $REQUIREMENT"
+    codesign --verify --strict -R="$CERT_REQUIREMENT" "$UPDATER"
+    while IFS= read -r -d '' library; do
+        codesign --verify --strict -R="$CERT_REQUIREMENT" "$library"
+    done < <(find "$FRAMEWORKS_DIR" -type f -name '*.dylib' -print0)
+elif [[ "$SIGNING_MODE" == developer-id ||
+        "$APP_SIGNATURE" == *"Authority=Developer ID Application: "* ]]; then
     EXPECTED_TEAM="$(printf '%s\n' "$APP_SIGNATURE" | sed -n 's/^TeamIdentifier=//p')"
     verify_distribution_signature() {
         local target="$1"
