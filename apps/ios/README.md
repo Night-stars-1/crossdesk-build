@@ -215,6 +215,15 @@ and bundle validation** below.
 
 ## GitHub Actions
 
+In this fork, run the iOS workflow manually or use an iOS release tag. The iOS
+app still checks the App Store for its own updates. It checks the remote
+desktop version against `version.json` from the latest complete
+[GitHub Release](https://github.com/Night-stars-1/crossdesk-build/releases/latest).
+Standalone mobile releases leave that selection unchanged and skip the upstream
+download server.
+
+### Upstream release process
+
 [`Build iOS`](../../.github/workflows/build-ios.yml) can run independently from
 the Actions page. Pull requests changing the iOS app, MiniRTC, shared wire code
 or relevant build configuration also trigger it. The main

@@ -139,6 +139,7 @@ jobs:
           EOF
 
       - name: Upload mobile artifact to download server
+        if: github.repository != 'Night-stars-1/crossdesk-build'
         uses: burnett01/rsync-deployments@5.2
         with:
           switches: -avzr --progress --exclude=*.ipa
@@ -149,6 +150,7 @@ jobs:
           remote_key: ${{ secrets.SERVER_KEY }}
 
       - name: Download current version.json
+        if: github.repository != 'Night-stars-1/crossdesk-build'
         shell: bash
         run: |
           curl --fail --silent --show-error --retry 3 --max-time 30 \
@@ -156,6 +158,7 @@ jobs:
             https://version.crossdesk.cn/version.json -o current-version.json
 
       - name: Verify public download and update mobile version.json
+        if: github.repository != 'Night-stars-1/crossdesk-build'
         shell: bash
         env:
           RELEASE_NAME: ${{ env.PLATFORM == 'ios' && 'iOS' || 'Android' }} ${{ env.VERSION }}
@@ -182,6 +185,7 @@ jobs:
           body_path: ${{ runner.temp }}/mobile-release-notes.md
 
       - name: Upload version.json to server
+        if: github.repository != 'Night-stars-1/crossdesk-build'
         uses: burnett01/rsync-deployments@5.2
         with:
           switches: -avzr
@@ -194,4 +198,4 @@ jobs:
       - name: Summarize release
         shell: bash
         run: |
-          echo "Published [${SOURCE_TAG}](https://github.com/${GITHUB_REPOSITORY}/releases/tag/${SOURCE_TAG}), uploaded its ${PLATFORM} artifact to the download server, and updated version.json." >> "${GITHUB_STEP_SUMMARY}"
+          echo "Published [${SOURCE_TAG}](https://github.com/${GITHUB_REPOSITORY}/releases/tag/${SOURCE_TAG}) as a standalone mobile release." >> "${GITHUB_STEP_SUMMARY}"

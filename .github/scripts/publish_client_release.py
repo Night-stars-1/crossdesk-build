@@ -126,8 +126,9 @@ def validate_tag(version, tag):
     if not tag.startswith("v"):
         raise ValueError("Expected a desktop release tag")
     source, package = version_fields(tag), version_fields(version)
+    # The client matches filenames exactly, including any explicit patch suffix.
     if (source["base"] != package["base"] or
-            (source.get("patch") or "0") != (package.get("patch") or "0") or
+            source.get("patch") != package.get("patch") or
             source.get("date") not in (None, package["date"])):
         raise ValueError(f"Release tag {tag} does not match package version {version}")
 

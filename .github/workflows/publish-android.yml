@@ -74,6 +74,7 @@ jobs:
 
           APK SHA-256 \`${apk_sha256}\`
           EOF
-          gh release create "${tag}" "${apk}" --repo "${GITHUB_REPOSITORY}" \
+          # Keep releases/latest pointed at the complete, signed client release.
+          gh release create "${tag}" "${apk}" --repo "${GITHUB_REPOSITORY}" --latest=false \
             "${tag_args[@]}" --title "CrossDesk Android ${APK_VERSION}" \
             --notes-file "${RUNNER_TEMP}/release-notes.md"
