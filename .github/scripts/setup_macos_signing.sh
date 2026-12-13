@@ -20,11 +20,22 @@ NOTARY_PROFILE="crossdesk-notary"
 
 remove_signing_credentials() {
     local status=0
-    if [[ -f "$TRUSTED_CERT" ]]; then
-        sudo -n /usr/bin/security remove-trusted-cert -d "$TRUSTED_CERT" || status=1
-    fi
+    # Some macOS releases wait for a GUI authorization dialog even under
+    # sudo -n. Bound the security process itself, including when run as root.
+    local -a bounded=(/usr/bin/perl -e 'alarm 20; exec @ARGV or die $!' /usr/bin/security)
     if [[ -f "$KEYCHAIN_PATH" ]]; then
-        security delete-keychain "$KEYCHAIN_PATH" || status=1
+        echo "Removing temporary signing keychain."
+        "${bounded[@]}" delete-keychain "$KEYCHAIN_PATH" || status=1
+    fi
+    rm -f "$APP_P12" "$INSTALLER_P12" "$KEYCHAIN_PATH"
+    if [[ -f "$TRUSTED_CERT" ]]; then
+        echo "Removing temporary code signing trust."
+        if ! sudo -n "${bounded[@]}" remove-trusted-cert -d "$TRUSTED_CERT"; then
+            # Replace trustRoot with the default policy if removal needs a
+            # GUI. No keychain is opened or populated by this operation.
+            echo "::warning::Restoring default code signing trust for the build certificate."
+            sudo -n "${bounded[@]}" add-trusted-cert -d -r unspecified -p codeSign "$TRUSTED_CERT" || status=1
+        fi
     fi
     rm -rf "${SIGNING_DIR:?}"
     return "$status"
@@ -123,8 +134,9 @@ if [[ "$MACOS_SIGNING_MODE" == self-signed ]]; then
         exit 1
     fi
     mv "$SIGNING_DIR/application.cer" "$TRUSTED_CERT"
-    sudo -n /usr/bin/security add-trusted-cert -d -r trustRoot -p codeSign \
-        -k "$KEYCHAIN_PATH" "$TRUSTED_CERT"
+    # The identity already lives in the job's private keychain. Only set
+    # the policy here, without opening that keychain as another user.
+    sudo -n /usr/bin/security add-trusted-cert -d -r trustRoot -p codeSign "$TRUSTED_CERT"
     if ! security find-identity -v -p codesigning "$KEYCHAIN_PATH" |
          awk -v pin="$fingerprint" '$2 == pin { found++ } END { exit(found != 1) }'; then
         echo "Expected a valid self-signed code signing identity with its private key." >&2

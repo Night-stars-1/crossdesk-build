@@ -432,7 +432,7 @@ jobs:
 
       - name: Build CrossDesk
         run: |
-          xmake f --target_minver=${MACOSX_DEPLOYMENT_TARGET} --CROSSDESK_VERSION=${VERSION_NUM} --USE_CUDA=false \
+          xmake f --target_minver="${MACOSX_DEPLOYMENT_TARGET}" --CROSSDESK_VERSION="${VERSION_NUM}" --USE_CUDA=false \
             --policies=build.ccache --ccachedir="${COMPILE_CACHE_DIR/#\~/$HOME}" -vyD
           xmake b -vy crossdesk
 
@@ -481,11 +481,11 @@ jobs:
         id: macos_package
         timeout-minutes: 10
         run: |
-          chmod +x ${{ matrix.package_script }}
-          ${{ matrix.package_script }} ${VERSION_NUM}
+          bash "${{ matrix.package_script }}" "${VERSION_NUM}"
 
       - name: Remove self-signing key and temporary trust before verifying the package
         if: always() && env.MACOS_SIGNING_MODE == 'self-signed' && steps.self_signing.outcome != 'skipped'
+        timeout-minutes: 2
         shell: bash
         run: bash .github/scripts/setup_macos_signing.sh cleanup
 
@@ -537,6 +537,7 @@ jobs:
 
       - name: Remove Developer ID signing credentials
         if: always() && env.MACOS_SIGNING_MODE == 'developer-id' && steps.macos_signing.outcome != 'skipped'
+        timeout-minutes: 2
         shell: bash
         run: bash .github/scripts/setup_macos_signing.sh cleanup
 
