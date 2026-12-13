@@ -101,7 +101,9 @@ export CROSSDESK_MACOS_SELF_SIGNED_SHA1='替换为证书的40位指纹'
 | Secret | `MACOS_SELF_SIGNED_P12_PASSWORD` | P12 导出密码 |
 | Variable | `MACOS_SELF_SIGNED_SHA1` | 同一证书的 40 位十六进制指纹，不含冒号 |
 
-`Night-stars-1/crossdesk-build` 的默认分支和 `v*` 标签配置后自动自签名。其他分支可在可信提交上手动勾选 `self_sign_macos`。缺少部分配置、证书与指纹不符或验签失败都会阻止构建。两种架构的 `macos-signing.txt` 会随 Actions 产物保存，发布时核对签名模式和指纹。切勿在每次运行时重新生成证书。
+`Night-stars-1/crossdesk-build` 的默认分支和 `v*` 标签配置后自动自签名。其他分支可在可信提交上手动勾选 `self_sign_macos`。缺少部分配置、证书与指纹不符或验签失败都会阻止构建。切勿在每次运行时重新生成证书。
+
+CI 只在 GitHub 托管的一次性 Mac 上设置代码签名信任，打包后立即删除私钥所在的临时钥匙串，信任记录随虚拟机销毁。另一台未导入证书的 Mac 会解包、验签并比较两个架构的应用指定要求。各自的 `macos-signing.txt` 会随 Actions 产物保存，发布时核对签名模式和指纹。
 
 从临时签名切换时，请先确保能在被控 Mac 本机操作，退出旧版并从 `/Applications/CrossDesk.app` 启动新版，按系统提示授权。自签名版不会自动重置权限。若开关已打开但仍然无效，参照 [macOS 权限排查](FAQ.md#macos-有连接但黑屏或无法操作键鼠)。再次升级后用 `codesign --display -r - /Applications/CrossDesk.app` 确认证书指纹和标识未变，再实际连接验证画面和键鼠控制。
 

@@ -15,27 +15,13 @@ SIGNING_DIR="$RUNNER_TEMP/crossdesk-macos-signing"
 KEYCHAIN_PATH="$SIGNING_DIR/signing.keychain-db"
 APP_P12="$SIGNING_DIR/application.p12"
 INSTALLER_P12="$SIGNING_DIR/installer.p12"
-TRUSTED_CERT="$SIGNING_DIR/self-signed.cer"
 NOTARY_PROFILE="crossdesk-notary"
 
 remove_signing_credentials() {
     local status=0
-    # Some macOS releases wait for a GUI authorization dialog even under
-    # sudo -n. Bound the security process itself, including when run as root.
-    local -a bounded=(/usr/bin/perl -e 'alarm 20; exec @ARGV or die $!' /usr/bin/security)
     if [[ -f "$KEYCHAIN_PATH" ]]; then
         echo "Removing temporary signing keychain."
-        "${bounded[@]}" delete-keychain "$KEYCHAIN_PATH" || status=1
-    fi
-    rm -f "$APP_P12" "$INSTALLER_P12" "$KEYCHAIN_PATH"
-    if [[ -f "$TRUSTED_CERT" ]]; then
-        echo "Removing temporary code signing trust."
-        if ! sudo -n "${bounded[@]}" remove-trusted-cert -d "$TRUSTED_CERT"; then
-            # Replace trustRoot with the default policy if removal needs a
-            # GUI. No keychain is opened or populated by this operation.
-            echo "::warning::Restoring default code signing trust for the build certificate."
-            sudo -n "${bounded[@]}" add-trusted-cert -d -r unspecified -p codeSign "$TRUSTED_CERT" || status=1
-        fi
+        security delete-keychain "$KEYCHAIN_PATH" || status=1
     fi
     rm -rf "${SIGNING_DIR:?}"
     return "$status"
@@ -133,10 +119,11 @@ if [[ "$MACOS_SIGNING_MODE" == self-signed ]]; then
         echo "The imported certificate does not match MACOS_SELF_SIGNED_SHA1." >&2
         exit 1
     fi
-    mv "$SIGNING_DIR/application.cer" "$TRUSTED_CERT"
-    # The identity already lives in the job's private keychain. Only set
-    # the policy here, without opening that keychain as another user.
-    sudo -n /usr/bin/security add-trusted-cert -d -r trustRoot -p codeSign "$TRUSTED_CERT"
+    # macOS prompts for interactive authorization to revoke admin trust.
+    # Limit this public certificate policy to code signing on the single-use
+    # hosted VM. GitHub destroys the VM after the job. A separate, clean Mac
+    # checks both packages without ever importing the certificate.
+    sudo -n /usr/bin/security add-trusted-cert -d -r trustRoot -p codeSign "$SIGNING_DIR/application.cer"
     if ! security find-identity -v -p codesigning "$KEYCHAIN_PATH" |
          awk -v pin="$fingerprint" '$2 == pin { found++ } END { exit(found != 1) }'; then
         echo "Expected a valid self-signed code signing identity with its private key." >&2

@@ -101,7 +101,9 @@ For GitHub Actions, add the following settings under **Settings → Secrets and 
 | Secret | `MACOS_SELF_SIGNED_P12_PASSWORD` | P12 export password |
 | Variable | `MACOS_SELF_SIGNED_SHA1` | 40 hexadecimal digits of the certificate fingerprint without colons |
 
-Once configured, `Night-stars-1/crossdesk-build` automatically self-signs default branch builds and `v*` tags. For other branches, enable `self_sign_macos` manually on trusted revisions. Incomplete configuration, a certificate mismatch or failed verification stops the build. Both architecture artifacts include `macos-signing.txt` so the release job can compare signing modes and fingerprints. Never generate a new certificate on each run.
+Once configured, `Night-stars-1/crossdesk-build` automatically self-signs default branch builds and `v*` tags. For other branches, enable `self_sign_macos` manually on trusted revisions. Incomplete configuration, a certificate mismatch or failed verification stops the build. Never generate a new certificate on each run.
+
+CI grants code signing trust only on single-use GitHub-hosted Macs. It deletes the temporary keychain and private key immediately after packaging. GitHub discards the trust setting when it destroys the VM. A fresh Mac verifies both packages and compares the apps’ designated requirements without importing the certificate. Both architecture artifacts include `macos-signing.txt` so the release job can compare signing modes and fingerprints.
 
 Have local access to the host when switching from ad-hoc signing. Quit the old app, launch `/Applications/CrossDesk.app` and grant permissions when requested. Self-signed builds never reset permissions automatically. For stale grants, see [macOS permission repair](FAQ.md#repair-macos-permissions). On the next upgrade, compare the identifier and certificate in `codesign --display -r - /Applications/CrossDesk.app`, then connect to verify screen capture and input.
 
