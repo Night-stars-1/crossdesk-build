@@ -314,15 +314,18 @@ MacTray::MacTray(std::function<void()> show_window,
 
 MacTray::~MacTray() = default;
 
-void MacActivateWindow(void *appkit_view) {
+bool MacActivateWindow(void *appkit_view) {
   // IPC/Finder activation bypasses the tray's ShowWindow(), including when
   // MinimizeToTray() previously removed the app from the Dock.
   [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
   NSView *view = (__bridge NSView *)appkit_view;
   NSWindow *window = [view window];
+  if ([NSApp isHidden]) [NSApp unhide:nil];
+  if (!window) return false;
   [window deminiaturize:nil];
   [NSApp activateIgnoringOtherApps:YES];
   [window makeKeyAndOrderFront:nil];
+  return true;
 }
 
 bool MacTray::MinimizeToTray() { return impl_->MinimizeToTray(); }

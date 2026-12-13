@@ -1644,6 +1644,7 @@ struct GuiApplication::SlintUi {
   LoginLaunchTrayPolicy login_launch_tray;
   slint::Timer video_timer;
 #if defined(__APPLE__)
+  bool activate_main_when_ready = false;
   bool keychain_preparation_started = false;
   std::future<bool> keychain_preparation;
   MacVideoFrameScheduler video_scheduler;
@@ -1826,7 +1827,13 @@ int GuiApplication::Run(bool login_launch) {
   }
   LOG_INFO("Slint backend: {}; {}", backend.backend, backend.diagnostic);
 #endif
+#ifdef __APPLE__
+  // On sign-in let AppKit and the activation receiver start servicing events
+  // before the first Tick opens a capture device and connects the desktop.
+  InitializeModules(login_launch);
+#else
   InitializeModules();
+#endif
   update_checker_ = std::make_unique<UpdateChecker>(CROSSDESK_VERSION,
       [this] { return CheckUpdateViaProxy(config_center_->GetUpdateProxy()); });
 #if CROSSDESK_HAS_UPDATER
@@ -1867,6 +1874,15 @@ int GuiApplication::Run(bool login_launch) {
     PresentInitialMainWindow();
   }
   UpdateTickInterval();
+#ifdef __APPLE__
+  if (login_launch && IdConnectionsAllowed()) {
+    // A previous login session may still be leaving the signaling server.
+    // Only shorten the first stalled attempt. TickSignalReconnect still
+    // honors transport backoff and authentication failures.
+    signal_retry_at_ = std::chrono::steady_clock::now() + 10s;
+    LOG_INFO("macOS: desktop event loop ready for ID connection after sign-in");
+  }
+#endif
   slint::run_event_loop(slint::EventLoopMode::RunUntilQuit);
   Cleanup();
 #ifdef _WIN32
@@ -1957,12 +1973,12 @@ bool GuiApplication::InitializeSDL() {
   return true;
 }
 
-void GuiApplication::InitializeModules() {
+void GuiApplication::InitializeModules(bool defer_peer) {
   if (modules_inited_) {
     return;
   }
   devices_.Initialize();
-  CreateConnectionPeer();
+  if (!defer_peer) CreateConnectionPeer();
   modules_inited_ = true;
 }
 
@@ -2224,7 +2240,8 @@ void GuiApplication::ShowMainWindow(const std::string& activation_token) {
 #endif
 #if defined(__APPLE__)
   ConfigureMainWindowChrome(ui_->main->window().appkit_view());
-  MacActivateWindow(ui_->main->window().appkit_view());
+  ui_->activate_main_when_ready =
+      !MacActivateWindow(ui_->main->window().appkit_view());
   // A window restored from the tray may only obtain its NSWindow after the
   // callback returns, so let the regular UI tick configure it.
   ui_->main_native_titlebar_attempts = 30;
@@ -4890,6 +4907,9 @@ void GuiApplication::SyncMainWindow() {
   if (ui_->main_native_titlebar_attempts > 0) {
     if (ConfigureMainWindowChrome(ui_->main->window().appkit_view())) {
       ui_->main_native_titlebar_attempts = 0;
+      if (ui_->activate_main_when_ready && ui_->main->window().is_visible())
+        MacActivateWindow(ui_->main->window().appkit_view());
+      ui_->activate_main_when_ready = false;
     } else {
       --ui_->main_native_titlebar_attempts;
     }

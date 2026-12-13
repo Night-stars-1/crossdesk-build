@@ -842,7 +842,9 @@ nlohmann::json GuiRuntime::BuildHostInformation(bool advertise_trust,
   action.i.supports_video_codec_status = !login_window;
   // Controller HostInfo is sent after the receive side has entered Connected.
   action.i.supports_cursor_image = advertise_trust;
-  action.i.supports_text_input = devices_.SupportsTextInput();
+  // LoginWindow needs key presses, not committed IME text. In particular
+  // Android uses this capability to choose between nText and key down/up.
+  action.i.supports_text_input = !login_window && devices_.SupportsTextInput();
   action.i.supports_native_touch = !login_window && devices_.SupportsNativeTouch();
   action.i.supports_native_pen = !login_window && devices_.SupportsNativePen();
   action.i.uses_wayland_pointer = devices_.UsesWaylandPointer();

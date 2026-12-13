@@ -17,8 +17,8 @@ namespace crossdesk {
 
 struct MacTrayImpl;
 
-// Activates the app and focuses the restored Slint window's current NSView.
-void MacActivateWindow(void* appkit_view);
+// Returns false if the restored Slint view has no native window yet.
+bool MacActivateWindow(void* appkit_view);
 
 class MacTray {
  public:

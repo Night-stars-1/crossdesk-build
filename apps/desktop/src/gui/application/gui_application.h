@@ -61,7 +61,7 @@ private:
   bool InitializeSettings();
   void LoadHistoryWorkspace();
   bool InitializeSDL();
-  void InitializeModules();
+  void InitializeModules(bool defer_peer = false);
   void InitializeUi();
   void InitializeSystemTray();
   void PresentInitialMainWindow();

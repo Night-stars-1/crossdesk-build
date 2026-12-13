@@ -334,6 +334,7 @@ class GuiRuntime : protected gui_detail::GuiState {
   void RefreshMacPermissionStatus(bool force);
   bool EnsureMacScreenRecordingPermission();
   bool EnsureMacAccessibilityPermission();
+  static bool MacLoginWindowActive();
 #endif
 
   PrivacyController privacy_;

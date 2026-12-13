@@ -41,7 +41,9 @@ To check permission status in CrossDesk, open **Settings → General → Privacy
 
 **Remote access before macOS sign-in** is included by default with this build's `.pkg`. Install from the intended local account's desktop. The installer binds the first package installation to that account and turns on **Auto Start**. Updates preserve the account and its startup preference. On a new Mac, open CrossDesk once, verify that the device ID is online and grant the system permissions. Existing installations use the same ID, access password, server and trusted device policy.
 
-At the macOS login window, connect by ID for screen, keyboard and mouse access. Sign in to macOS normally, then reconnect to the same ID for full desktop features. Turning off **Auto Start** or selecting **IP direct only** disables pre-login access.
+At the macOS login window, connect by ID for screen, keyboard and mouse access. The Android on-screen keyboard sends individual keystrokes for English letters, numbers and common punctuation. Select an English keyboard and check that the keyboard layout at the Mac login window matches. Sign in to macOS normally.
+
+The login-window connection closes when the desktop session starts. Wait for the desktop app to come online, then reconnect to the same ID for full desktop features, including input method support. Turning off **Auto Start** or selecting **IP direct only** disables pre-login access.
 
 CrossDesk cannot run at the FileVault preboot unlock screen. The login window needs network access, the existing identity files in the default profile directories, and macOS permission to record the screen and use Accessibility in that session. Check `~/Library/Logs/CrossDesk/loginwindow/` in the bound account for diagnostics.
 

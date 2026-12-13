@@ -54,10 +54,21 @@
 #endif
 
 #ifdef __APPLE__
+#include <CoreGraphics/CGSession.h>
 #include <unistd.h>
 
 #include "platform/macos/runtime_daemon.h"
 #include "platform/macos/privacy/privacy_display_off.h"
+
+static bool MacDesktopSessionReady() {
+  const auto session = CGSessionCopyCurrentDictionary();
+  if (!session) return false;
+  // Some releases omit the login flag once the session is established.
+  const bool ready =
+      CFDictionaryGetValue(session, kCGSessionLoginDoneKey) != kCFBooleanFalse;
+  CFRelease(session);
+  return ready;
+}
 #endif
 
 #ifdef _WIN32
@@ -555,13 +566,16 @@ int main(int argc, char* argv[]) {
       return ExitForExistingInstance(result, !login_launch);
   }
 #ifdef __APPLE__
-  // launchd may start the Aqua job before the login-window host has drained.
-  // Wait only on automatic launch, while holding the normal launcher lease.
-  if (login_launch) {
+  // The Aqua agent can run before WindowServer finishes sign-in. A click in
+  // Finder can also race the old headless host, which has no activation IPC.
+  // A second desktop launcher was already handled by the launcher lease.
+  if (login_launch || !child) {
+    bool ready = !login_launch;
     std::string reason;
     for (int attempt = 0; attempt < 100; ++attempt) {
-      if (client_instance.TryAcquire(InstanceRole::kClient, reason) !=
-          InstanceResult::kAlreadyRunning) break;
+      if (!ready) ready = MacDesktopSessionReady();
+      if (ready && client_instance.TryAcquire(InstanceRole::kClient, reason) !=
+                       InstanceResult::kAlreadyRunning) break;
       usleep(100000);
     }
   }

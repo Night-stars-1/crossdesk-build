@@ -511,7 +511,7 @@ void GuiRuntime::TickSignalReconnect() {
   if (signal_retry_at_ == std::chrono::steady_clock::time_point{}) {
     signal_retry_at_ = now + kSignalRetryInterval;
   } else if (now >= signal_retry_at_) {
-    LOG_INFO("Signaling still offline after two minutes; retrying connection");
+    LOG_INFO("Signaling still offline; retrying connection");
     ForceSignalReconnect();
   }
 }

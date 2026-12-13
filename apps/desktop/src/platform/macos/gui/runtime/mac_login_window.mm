@@ -10,6 +10,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <atomic>
 #include <chrono>
 #include <cstdlib>
 #include <filesystem>
@@ -17,15 +18,45 @@
 
 namespace crossdesk {
 namespace {
-volatile sig_atomic_t terminating = 0;
+std::atomic<bool> terminating{false};
+static_assert(std::atomic<bool>::is_always_lock_free);
 
-void EndLoginSession(int) { terminating = 1; }
+void EndLoginSession(int) { terminating.store(true, std::memory_order_relaxed); }
 
 bool AtLoginWindow() {
+  if (terminating.load(std::memory_order_relaxed)) return false;
   struct stat console {};
-  return !terminating && stat("/dev/console", &console) == 0 &&
-         S_ISCHR(console.st_mode) && console.st_uid == 0;
+  if (stat("/dev/console", &console) == 0 && S_ISCHR(console.st_mode) &&
+      console.st_uid == 0) return true;
+  // Never resume a connection from the previous login session.
+  terminating.store(true, std::memory_order_relaxed);
+  return false;
 }
+
+// WindowServer or a transport callback can block the main thread during
+// sign-in. The read-only host must still let go of its socket and client
+// lease before the Aqua agent stops waiting. Never signal another process.
+class LoginWindowHandoff {
+ public:
+  LoginWindowHandoff() : worker_([this] {
+    using namespace std::chrono_literals;
+    while (!finished_ && AtLoginWindow()) std::this_thread::sleep_for(100ms);
+    const auto deadline = std::chrono::steady_clock::now() + 3s;
+    while (!finished_) {
+      if (std::chrono::steady_clock::now() >= deadline) _exit(EXIT_SUCCESS);
+      std::this_thread::sleep_for(50ms);
+    }
+  }) {}
+
+  ~LoginWindowHandoff() {
+    finished_ = true;
+    worker_.join();
+  }
+
+ private:
+  std::atomic<bool> finished_{false};
+  std::thread worker_;
+};
 
 bool OwnedPath(const std::filesystem::path& path, bool directory = false) {
   struct stat info {};
@@ -35,6 +66,8 @@ bool OwnedPath(const std::filesystem::path& path, bool directory = false) {
                    : S_ISREG(info.st_mode) && info.st_nlink == 1;
 }
 }  // namespace
+
+bool GuiRuntime::MacLoginWindowActive() { return AtLoginWindow(); }
 
 // launchd starts this job only in LoginWindow. The installer arranges the
 // switch to the console owner's uid before launching any CrossDesk code.
@@ -57,6 +90,7 @@ int GuiApplication::RunMacLoginWindow() {
   std::string error;
   if (client.TryAcquire(platform::InstanceRole::kClient, error) !=
       platform::InstanceResult::kAcquired) return 1;
+  LoginWindowHandoff handoff;
 
   unattended_host_ = true;
   path_manager_ = std::make_unique<PathManager>("CrossDesk");
@@ -89,7 +123,7 @@ int GuiApplication::RunMacLoginWindow() {
   devices_.Initialize();
   Clock::time_point next_attempt{}, next_check{};
   bool retry_permissions = false;
-  LOG_INFO("LoginWindow: starting ID host with existing device identity");
+  LOG_INFO("LoginWindow: starting ID host with existing device identity and key events");
   while (AtLoginWindow()) {
     @autoreleasepool {
       const auto now = Clock::now();
@@ -118,17 +152,25 @@ int GuiApplication::RunMacLoginWindow() {
       std::this_thread::sleep_until(now + 16ms);
     }
   }
-  LOG_INFO("LoginWindow: closing host and releasing device identity");
+  LOG_INFO("LoginWindow: closing host");
   stopping_ = true;
   // Stop accepting callbacks and frames before waiting for the input worker.
   CloseAllRemoteSessions();
   remote_input_.Stop();
+  // Continue servicing native callbacks while MiniRTC leaves the session.
+  while (connection_peer_cleanup_.valid() &&
+         connection_peer_cleanup_.wait_for(10ms) != std::future_status::ready) {
+    @autoreleasepool {
+      CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.016, false);
+    }
+  }
   WaitForSessionCleanup();
   keyboard_.ReleaseAllRemotePressedKeys("login_window_exit");
   devices_.DestroyDevices();
   devices_.DestroyFactories();
   privacy_.Shutdown();
   SDL_Quit();
+  LOG_INFO("LoginWindow: stopped, releasing device identity");
   // TCC may not be ready at boot. Use launchd's throttled retry only while
   // this is still the login session, with no running transport in between.
   return retry_permissions && AtLoginWindow() ? 1 : 0;
