@@ -175,7 +175,22 @@ void SessionDeviceManager::Initialize() {
 }
 
 int SessionDeviceManager::EnsureCaptureReady() {
-  return screen_capturer_ ? 0 : InitializeScreenCapturer();
+  if (!screen_capturer_ && InitializeScreenCapturer() != 0) return -1;
+#ifdef __APPLE__
+  // The pre-login host can receive input as soon as MiniRTC connects. Bind
+  // its pointer to the enumerated displays before advertising the device.
+  // This creates the local adapter only. Each event still requires admission.
+  if (owner_.IsMacLoginWindowHost() && !owner_.mouse_controller_is_started_) {
+    if (!keyboard_capturer_ || StartMouseController() != 0) {
+      LOG_WARN("LoginWindow: input devices unavailable, retrying initialization");
+      return -1;
+    }
+    owner_.mouse_controller_is_started_ = true;
+    LOG_INFO("LoginWindow: keyboard and pointer ready, displays={}",
+             display_info_list().size());
+  }
+#endif
+  return 0;
 }
 
 int SessionDeviceManager::InitializeScreenCapturer() {
@@ -884,14 +899,15 @@ void SessionDeviceManager::UpdateInteractions(bool window_shortcut_in_progress) 
 
   UpdateDisplayCaptures(controllers);
 
-  const bool want_mouse = owner_.start_mouse_controller_ && !WaylandShareEnded();
-  if (want_mouse && !owner_.mouse_controller_is_started_) {
-    if (StartMouseController() == 0) {
-      owner_.mouse_controller_is_started_ = true;
+  // The login host owns its pointer for the lifetime of the Quartz session.
+  // Disconnect still clears buttons and resets the display on the input queue.
+  if (!owner_.IsMacLoginWindowHost()) {
+    const bool want_mouse = owner_.start_mouse_controller_ && !WaylandShareEnded();
+    if (want_mouse && !owner_.mouse_controller_is_started_) {
+      if (StartMouseController() == 0) owner_.mouse_controller_is_started_ = true;
+    } else if (!want_mouse && owner_.mouse_controller_is_started_) {
+      if (StopMouseController() == 0) owner_.mouse_controller_is_started_ = false;
     }
-  } else if (!want_mouse &&
-             owner_.mouse_controller_is_started_) {
-    if (StopMouseController() == 0) owner_.mouse_controller_is_started_ = false;
   }
 
   // Some hosts grant input permission asynchronously. Only query the OS

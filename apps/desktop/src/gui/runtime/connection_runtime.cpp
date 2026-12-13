@@ -355,6 +355,7 @@ void GuiRuntime::HandleServerControllerDisconnected(
     windows_rdp_handoff_connected_->store(has_connected_controller,
                                           std::memory_order_relaxed);
 #endif
+    if (IsMacLoginWindowHost()) is_server_mode_ = has_connected_controller;
     if (!has_connected_controller) {
       ++display_resolution_epoch_;
       // Serialize recovery with privacy admission on a concurrent reconnect.
@@ -364,6 +365,12 @@ void GuiRuntime::HandleServerControllerDisconnected(
   }
   clipboard_.ForgetWeb(remote_id);
   ReleaseIncomingMicrophone(remote_id);
+  // The pre-login host has no desktop audio or per-window input lifecycle.
+  // Do not overwrite a concurrent reconnect after dropping the admission lock.
+  if (IsMacLoginWindowHost()) {
+    if (!has_connected_controller) LOG_INFO("LoginWindow: last controller disconnected");
+    return;
+  }
   if (has_connected_controller) {
     remote_client_id_ = remaining_controller_id;
     return;

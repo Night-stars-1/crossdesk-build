@@ -688,8 +688,12 @@ void PeerEventHandler::DispatchConnectionStatus(MiniRtcConnectionStatus status,
       }
       runtime->connection_status_[remote_id] = status;
       runtime->incoming_controllers_changed_ = true;
-      if (status == MiniRtcConnectionStatus::MiniRtcConnectionConnected)
+      if (status == MiniRtcConnectionStatus::MiniRtcConnectionConnected) {
         runtime->remote_input_.Connect(remote_id);
+        // Make the login host ready under the same lock as admission. A
+        // controller may send its first input while host info is in flight.
+        if (login_window) runtime->is_server_mode_ = true;
+      }
 #if _WIN32
       runtime->windows_rdp_handoff_connected_->store(std::any_of(
           runtime->connection_status_.begin(), runtime->connection_status_.end(),
@@ -703,6 +707,11 @@ void PeerEventHandler::DispatchConnectionStatus(MiniRtcConnectionStatus status,
 #if _WIN32
       runtime->last_windows_service_status_tick_ = 0;
 #endif
+      if (login_window) {
+        LOG_INFO("LoginWindow: authorized controller connected, input queue ready");
+        runtime->AnnounceHostCapabilities(remote_id);
+        return;
+      }
       if (!runtime->managed_host_frontend_ || handler->IsDirect())
         runtime->AnnounceHostCapabilities(remote_id);
 
