@@ -2,6 +2,9 @@ name: Publish CrossDesk clients
 
 on:
   workflow_call:
+    secrets:
+      CROSSDESK_UPDATE_PRIVATE_KEY:
+        required: true
     inputs:
       version:
         type: string
@@ -31,6 +34,9 @@ on:
         description: "Artifact version, for example v1.7.8-20261203."
         type: string
         required: true
+      android_version:
+        description: "Android artifact version if different from the desktop version."
+        type: string
       release_tag:
         description: "GitHub release tag for the artifacts."
         type: string
@@ -71,12 +77,15 @@ jobs:
             [[ "${run_id}" =~ ^[1-9][0-9]*$ ]] || { echo "Expected a numeric Actions run ID." >&2; return 1; }
             gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${run_id}" |
               jq -er --arg workflow "${workflow}" --arg repo "${GITHUB_REPOSITORY}" '
-                select(.path == $workflow and .head_repository.full_name == $repo and .conclusion == "success")
+                select(.path == $workflow and .head_repository.full_name == $repo and .conclusion == "success"
+                       and (.event == "push" or .event == "workflow_dispatch"))
                 | .head_sha
               '
           }
           source_sha="$(resolve_run "${BUILD_RUN_ID}" .github/workflows/build.yml)"
           if [[ -n "${SIGNED_RUN_ID}" ]]; then
+            [[ "${ANDROID_VERSION}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9]{1,4})?-[0-9]{8}$ ]] ||
+              { echo "Invalid signed APK version." >&2; exit 1; }
             resolve_run "${SIGNED_RUN_ID}" .github/workflows/sign-android.yml >/dev/null
           fi
           echo "source_sha=${source_sha}" >> "${GITHUB_OUTPUT}"
@@ -99,12 +108,14 @@ jobs:
         if: inputs.signed_run_id != ''
         uses: actions/download-artifact@v8
         with:
-          name: crossdesk-android-arm64-${{ inputs.version }}
-          path: artifacts/crossdesk-android-arm64-${{ inputs.version }}
+          name: crossdesk-android-arm64-${{ env.ANDROID_VERSION }}
+          path: artifacts/crossdesk-android-arm64-${{ env.ANDROID_VERSION }}
           github-token: ${{ github.token }}
           run-id: ${{ inputs.signed_run_id }}
 
       - name: Verify packages and publish the release
         env:
           SOURCE_SHA: ${{ steps.previous.outputs.source_sha || github.sha }}
+          CROSSDESK_UPDATE_PUBLIC_KEY: ${{ vars.CROSSDESK_UPDATE_PUBLIC_KEY }}
+          CROSSDESK_UPDATE_PRIVATE_KEY: ${{ secrets.CROSSDESK_UPDATE_PRIVATE_KEY }}
         run: python3 .github/scripts/publish_client_release.py

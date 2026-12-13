@@ -19,7 +19,9 @@ import urllib.request
 DOWNLOAD_BASE = "https://downloads.crossdesk.cn/"
 ARTIFACTS = {
     "windows-x64": ("win-x64", "exe"),
+    "windows-x86": ("win-x86", "exe"),
     "windows-x64-portable": ("win-x64-portable", "zip"),
+    "windows-x86-portable": ("win-x86-portable", "zip"),
     "macos-x64": ("macos-x64", "pkg"),
     "macos-arm64": ("macos-arm64", "pkg"),
     "linux-amd64": ("linux-amd64", "deb"),
@@ -100,10 +102,14 @@ def release_order(metadata):
 
 
 def artifact_downloads(directory):
+    return downloads_for_files(Path(directory).iterdir(), DOWNLOAD_BASE,
+                               os.environ.get("CROSSDESK_UPDATE_PRIVATE_KEY", ""),
+                               os.environ.get("CROSSDESK_UPDATE_PUBLIC_KEY", ""))
+
+
+def downloads_for_files(files, download_base, private_key, public_key, *, sign_portable=False):
     downloads = {}
-    private_key = os.environ.get("CROSSDESK_UPDATE_PRIVATE_KEY", "")
-    public_key = os.environ.get("CROSSDESK_UPDATE_PUBLIC_KEY", "")
-    for path in sorted(Path(directory).iterdir()):
+    for path in sorted(files):
         if not path.is_file():
             continue
         for key, (prefix, extension) in ARTIFACTS.items():
@@ -119,7 +125,7 @@ def artifact_downloads(directory):
                 # Older releases may retain their unsigned APK after adding a signed one.
                 if "-unsigned-" in path.name:
                     continue
-            downloads[key] = {"url": DOWNLOAD_BASE + path.name, "filename": path.name,
+            downloads[key] = {"url": download_base + path.name, "filename": path.name,
                               "version": metadata["version"], "releaseDate": metadata["releaseDate"]}
             with path.open("rb") as artifact:
                 hasher = hashlib.sha256()
@@ -127,10 +133,11 @@ def artifact_downloads(directory):
                     hasher.update(chunk)
                 digest = hasher.hexdigest()
             downloads[key].update(size=path.stat().st_size, sha256=digest)
-            if private_key and key.startswith(("windows-", "macos-", "linux-")) and "portable" not in key:
+            if (private_key and key.startswith(("windows-", "macos-", "linux-"))
+                    and (sign_portable or "portable" not in key)):
                 payload = json.dumps({
                     "schema": 1, "platform": key, "version": metadata["version"],
-                    "url": DOWNLOAD_BASE + path.name, "filename": path.name,
+                    "url": downloads[key]["url"], "filename": path.name,
                     "size": path.stat().st_size, "sha256": digest,
                 }, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
                 downloads[key]["update"] = sign_update(payload, private_key, public_key)
@@ -222,7 +229,7 @@ def main():
     parser.add_argument("--release-json", type=Path)
     args = parser.parse_args()
     if args.release_json:
-        release = json.loads(args.release_json.read_text())
+        release = json.loads(args.release_json.read_text(encoding="utf-8"))
         tag = release["tagName"]
         name = release.get("name") or tag
         notes = release.get("body") or ""
@@ -230,19 +237,19 @@ def main():
     else:
         if not args.tag or not args.name or not args.notes:
             parser.error("Supply --release-json or --tag, --name and --notes")
-        tag, name, notes = args.tag, args.name, args.notes.read_text()
+        tag, name, notes = args.tag, args.name, args.notes.read_text(encoding="utf-8")
         published_date = None
-    current_text = args.current.read_text()
+    current_text = args.current.read_text(encoding="utf-8")
     current = json.loads(current_text)
     downloads = artifact_downloads(args.artifacts)
     result = merge_release(current, tag, name, notes, downloads, published_date)
     if args.verify_downloads:
         verify_downloads(downloads)
     if result == current:
-        args.output.write_text(current_text)
+        args.output.write_text(current_text, encoding="utf-8")
         print(f"No changes to version.json for {tag}")
     else:
-        args.output.write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n")
+        args.output.write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         print(f"Updated version.json for {tag}")
 
 

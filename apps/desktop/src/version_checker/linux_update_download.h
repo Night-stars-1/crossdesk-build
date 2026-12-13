@@ -10,20 +10,10 @@
 #include <filesystem>
 #include <string>
 
-#include <nlohmann/json_fwd.hpp>
-
-#include "app_version.h"
-
 namespace crossdesk {
-
-// Uses package-name beside the executable, so source builds cannot inherit an
-// unrelated system installation's variant. Missing/invalid downloads open the
-// release list rather than silently offering a different package or old release.
-std::string LinuxUpdateDownloadUrl(const nlohmann::json& manifest,
-                                   const VersionInfo& latest,
-                                   const std::string& architecture,
-                                   const std::filesystem::path& executable_dir);
-
+// A source build without a package marker may offer the ordinary DEB for
+// manual download. Only an actual installed package can use the updater.
+std::string LinuxDownloadPlatform(const std::string& architecture,
+                                  const std::filesystem::path& executable_dir);
 }  // namespace crossdesk
-
 #endif

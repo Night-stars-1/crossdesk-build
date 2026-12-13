@@ -118,11 +118,11 @@ jobs:
         uses: actions/cache@v5
         with:
           path: apps/harmony/.native/packages
-          key: harmony-ubuntu24.04-x64-${{ env.HARMONY_CLT_SHA256 }}-xmake${{ env.XMAKE_MIN_VERSION }}-${{ hashFiles('apps/harmony/native/xmake.lua', 'deps/submodules/minirtc/xmake.lua', 'deps/submodules/minirtc/thirdparty/**') }}
+          key: harmony-${{ matrix.client }}-ubuntu24.04-x64-${{ env.HARMONY_CLT_SHA256 }}-xmake${{ env.XMAKE_MIN_VERSION }}-${{ hashFiles('apps/harmony/native/xmake.lua', 'deps/submodules/minirtc/xmake.lua', 'deps/submodules/minirtc/thirdparty/**') }}
 
       - name: Set up Rust for the desktop runtime
         if: matrix.client == 'desktop'
-        uses: dtolnay/rust-toolchain@1.92.0
+        uses: dtolnay/rust-toolchain@1.95.0
         with:
           targets: aarch64-unknown-linux-ohos
 
@@ -131,10 +131,10 @@ jobs:
         run: |
           archive="${RUNNER_TEMP}/slint-compiler.tar.gz"
           curl --fail --location --retry 3 --retry-all-errors --connect-timeout 30 --max-time 120 \
-            https://github.com/slint-ui/slint/releases/download/v1.17.1/slint-compiler-Linux-x86_64.tar.gz \
+            https://github.com/slint-ui/slint/releases/download/v1.19.1/slint-compiler-Linux-x86_64.tar.gz \
             -o "$archive"
           printf '%s  %s\n' \
-            fe1c323634ecca6adef8b222acb4119d0ad2c9cfce28e831e774e8a7120e3bd5 "$archive" \
+            f143b592e7806bae90e79bfd5ac7e2e46d35e377609ebc619cc12d627d911f95 "$archive" \
             | sha256sum -c -
           mkdir -p "${RUNNER_TEMP}/slint-compiler"
           tar -xzf "$archive" -C "${RUNNER_TEMP}/slint-compiler"

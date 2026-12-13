@@ -12,7 +12,7 @@ import javax.net.ssl.HttpsURLConnection;
 /** One check per desktop session. State and completion callbacks run on main. */
 final class RemoteVersionCheck {
     static final String NOTICE = "被控端版本过低，请升级到最新版本。";
-    static final String RELEASE_URL = "https://version.crossdesk.cn/version.json";
+    static final String RELEASE_URL = GitHubRelease.LATEST;
     interface Cancellation { void cancel(); }
     interface Fetcher { Cancellation fetch(Consumer<byte[]> completion); }
 
@@ -93,6 +93,8 @@ final class RemoteVersionCheck {
                 opened.setReadTimeout(10000);
                 opened.setUseCaches(false);
                 opened.setInstanceFollowRedirects(false);
+                opened.setRequestProperty("Accept", "application/vnd.github+json");
+                opened.setRequestProperty("User-Agent", "CrossDesk-Android");
                 if (opened.getResponseCode() == 200 && opened.getContentLengthLong() <= MAX_BYTES) {
                     try (InputStream input = opened.getInputStream();
                          ByteArrayOutputStream output = new ByteArrayOutputStream()) {
@@ -102,7 +104,7 @@ final class RemoteVersionCheck {
                             if (output.size() + count > MAX_BYTES) return;
                             output.write(buffer, 0, count);
                         }
-                        if (!cancelled) result = output.toByteArray();
+                        if (!cancelled) result = GitHubRelease.manifest(output.toByteArray());
                     }
                 }
             } catch (Exception ignored) {

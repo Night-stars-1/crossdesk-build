@@ -64,8 +64,8 @@ int GuiApplication::RunMacLoginWindow() {
   const auto config = path_manager_->GetConfigPath();
   const auto trusted = config / "trusted-devices";
   cache_path_ = cache.string();
-  exec_log_path_ = (path_manager_->GetLogPath() / "loginwindow").string();
-  dll_log_path_ = exec_log_path_;
+  exec_log_path_ = path_manager_->GetLogPath() / "loginwindow";
+  dll_log_path_ = exec_log_path_.string();
   InitializeLogger();
   if (!OwnedPath(cache, true) || !OwnedPath(cache / "config.ini") ||
       !OwnedPath(cache / "secure_cache_v3.enc") || !OwnedPath(config, true) ||

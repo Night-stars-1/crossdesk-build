@@ -1,7 +1,7 @@
 #include "updater/update_core.h"
 
 #include <app_version.h>
-#include <httplib.h>
+#include "updater/github_release.h"
 #include <nlohmann/json.hpp>
 #include <openssl/evp.h>
 #include <openssl/rand.h>
@@ -22,7 +22,6 @@
 namespace crossdesk::updater {
 namespace {
 constexpr std::uint64_t kMaxPackageSize = 2ULL * 1024 * 1024 * 1024;
-constexpr const char* kDownloadOrigin = "https://downloads.crossdesk.cn";
 
 std::string Hex(const unsigned char* data, std::size_t length) {
   constexpr char digits[] = "0123456789abcdef";
@@ -47,12 +46,17 @@ std::vector<unsigned char> Unhex(const std::string& value, std::size_t size) {
   return result;
 }
 
+}  // namespace
+
 std::string ExpectedFilename(const std::string& platform, const std::string& version) {
   if (version.empty() || version.find_first_not_of("0123456789.-") != std::string::npos)
     throw std::runtime_error("Invalid release filename version");
   if (platform == "windows-x64") return "crossdesk-win-x64-v" + version + ".exe";
+  if (platform == "windows-x86") return "crossdesk-win-x86-v" + version + ".exe";
   if (platform == "windows-x64-portable")
     return "crossdesk-win-x64-portable-v" + version + ".zip";
+  if (platform == "windows-x86-portable")
+    return "crossdesk-win-x86-portable-v" + version + ".zip";
   if (platform == "macos-x64" || platform == "macos-arm64")
     return "crossdesk-" + platform + "-v" + version + ".pkg";
   for (const std::string arch : {"amd64", "arm64"}) {
@@ -63,7 +67,6 @@ std::string ExpectedFilename(const std::string& platform, const std::string& ver
   }
   throw std::runtime_error("Unsupported update platform");
 }
-}  // namespace
 
 std::string PublicKey() { return CROSSDESK_UPDATE_PUBLIC_KEY; }
 std::string BuildVersion() { return CROSSDESK_VERSION; }
@@ -100,7 +103,7 @@ Artifact VerifyEnvelope(const std::string& envelope, const std::string& public_k
     throw std::runtime_error("Update platform/version does not match this installation");
   if (!artifact.size || artifact.size > kMaxPackageSize ||
       artifact.filename != ExpectedFilename(platform, artifact.version) ||
-      artifact.url != std::string(kDownloadOrigin) + "/" + artifact.filename)
+      !release::MatchesAsset(artifact.url, artifact.filename, artifact.version))
     throw std::runtime_error("Invalid update package metadata");
   Unhex(artifact.sha256, 32);
   return artifact;
@@ -110,6 +113,9 @@ std::string PlatformKey(const fs::path& executable, bool portable) {
 #if defined(_WIN32) && (defined(_M_X64) || defined(__x86_64__))
   (void)executable;
   return portable ? "windows-x64-portable" : "windows-x64";
+#elif defined(_WIN32) && (defined(_M_IX86) || defined(__i386__))
+  (void)executable;
+  return portable ? "windows-x86-portable" : "windows-x86";
 #elif defined(__APPLE__)
   (void)executable; (void)portable;
 #if defined(__aarch64__) || defined(__arm64__)
@@ -136,24 +142,6 @@ std::string PlatformKey(const fs::path& executable, bool portable) {
   (void)executable; (void)portable;
   return {};
 #endif
-}
-
-std::string DownloadUrl(const std::string& manifest, const std::string& platform,
-                        const std::string& version) {
-  try {
-    const auto download = nlohmann::json::parse(manifest).at("downloads").at(platform);
-    const auto filename = ExpectedFilename(platform, version);
-    const auto url = std::string(kDownloadOrigin) + "/" + filename;
-    if (download.at("version") == version && download.at("filename") == filename &&
-        download.at("url") == url) return url;
-  } catch (const std::exception&) {}
-  return "https://crossdesk.cn";
-}
-
-std::string SignedDownload(const std::string& manifest, const std::string& platform) {
-  try {
-    return nlohmann::json::parse(manifest).at("downloads").at(platform).at("update").dump();
-  } catch (const std::exception&) { return {}; }
 }
 
 std::string Sha256(const std::string& value) {
@@ -185,34 +173,24 @@ void VerifyPackage(const fs::path& file, const Artifact& artifact) {
 }
 
 void DownloadPackage(const Artifact& artifact, const fs::path& destination,
-                     std::atomic<int>& progress, const std::atomic<bool>& cancel) {
-  httplib::Client client(kDownloadOrigin);
-  client.set_connection_timeout(10);
-  client.set_read_timeout(30);
-  client.set_write_timeout(10);
-  client.set_max_timeout(30 * 60 * 1000);
-  client.set_follow_location(false);
-#if defined(__linux__)
-  for (const char* bundle : {"/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.crt"}) {
-    if (fs::exists(bundle)) { client.set_ca_cert_path(bundle); break; }
-  }
-#endif
+                     std::atomic<int>& progress, const std::atomic<bool>& cancel, const HttpProxyRoute& proxy) {
+  if (!proxy.valid) throw std::runtime_error("Update proxy configuration unavailable");
   std::ofstream file(destination, std::ios::binary | std::ios::trunc);
   if (!file) throw std::runtime_error("Cannot create update download");
   std::uint64_t received = 0;
-  const auto response = client.Get(("/" + artifact.filename).c_str(),
-      [&](const httplib::Response& headers) {
-        return headers.status == 200 && !cancel.load();
-      },
-      [&](const char* data, std::size_t length) {
-        if (cancel.load() || length > artifact.size - received) return false;
-        file.write(data, static_cast<std::streamsize>(length));
-        received += length;
-        progress.store(static_cast<int>(received * 100 / artifact.size));
-        return static_cast<bool>(file);
-      });
+  const auto receive = [&](const char* data, std::size_t length) {
+    if (cancel.load() || length > artifact.size - received) return false;
+    file.write(data, static_cast<std::streamsize>(length));
+    received += length;
+    progress.store(static_cast<int>(received * 100 / artifact.size));
+    return static_cast<bool>(file);
+  };
+  // GitHub responds with a temporary HTTPS asset URL. The signed URL is
+  // pinned to the configured repository and the final bytes are verified.
+  const bool success = GetViaProxy(proxy, artifact.url, true, 1800, receive,
+                                   [&] { return cancel.load(); }).ok;
   file.close();
-  if (!response || response->status != 200 || !file || received != artifact.size || cancel.load())
+  if (!success || !file || received != artifact.size || cancel.load())
     throw std::runtime_error(cancel.load() ? "Update cancelled" : "Update download failed");
   VerifyPackage(destination, artifact);
 }

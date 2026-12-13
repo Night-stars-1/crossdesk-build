@@ -5,9 +5,13 @@ import json
 import os
 from pathlib import Path
 import re
-import shutil
 import subprocess
 from zipfile import ZipFile
+
+from update_version_manifest import downloads_for_files, merge_release, release_order, version_fields
+
+REPOSITORY = "Night-stars-1/crossdesk-build"
+REPO_URL = f"https://github.com/{REPOSITORY}"
 
 
 def gh(*args, missing=None):
@@ -21,14 +25,16 @@ def gh(*args, missing=None):
 
 def release_assets(version, android_version, source_sha):
     artifacts = Path("artifacts")
-    windows = f"crossdesk-win-x64-{version}"
-    portable = f"crossdesk-win-x64-portable-{version}"
     android = f"crossdesk-android-arm64-{android_version}"
-    files = {
-        f"{windows}.exe": artifacts / windows / f"{windows}.exe",
-        f"{portable}.zip": artifacts / portable / f"{portable}.zip",
-        f"{android}.apk": artifacts / android / f"{android}.apk",
-    }
+    files = {f"{android}.apk": artifacts / android / f"{android}.apk"}
+    for arch in ("x64", "x86"):
+        # Previous builds predate x86. Never publish only half an architecture.
+        if arch == "x86" and os.environ["BUILD_RUN_ID"] != os.environ["GITHUB_RUN_ID"] and not any(
+                artifacts.glob("crossdesk-win-x86-*")):
+            continue
+        for edition, extension in (("", "exe"), ("-portable", "zip")):
+            name = f"crossdesk-win-{arch}{edition}-{version}"
+            files[f"{name}.{extension}"] = artifacts / name / f"{name}.{extension}"
     for arch in ("x64", "arm64"):
         name = f"crossdesk-macos-{arch}-{version}"
         files[f"{name}.pkg"] = artifacts / name / f"{name}.pkg"
@@ -46,52 +52,120 @@ def release_assets(version, android_version, source_sha):
     if revision != source_sha:
         raise ValueError(f"{android}.apk was built at {revision}, expected {source_sha}")
 
-    staged = Path(os.environ["RUNNER_TEMP"]) / "client-release-files"
-    staged.mkdir(exist_ok=True)
-    for name, path in files.items():
-        if path.name != name:
-            files[name] = Path(shutil.copyfile(path, staged / name))
     return files
 
 
-def release_notes(version, repo, source_sha):
-    from_current_run = os.environ["BUILD_RUN_ID"] == os.environ["GITHUB_RUN_ID"]
-    windows = "安装版使用测试签名" if os.environ["WINDOWS_TEST_SIGNED"] == "true" else "安装版未签名"
-    macos = "已签名并通过 Apple 公证" if os.environ["MACOS_SIGNED"] == "true" else "安装包未签名、未公证"
-    if not from_current_run:
-        windows = macos = "签名状态见原构建记录"
-    return f"""CrossDesk {version} 多平台构建。下载包见下方 **Assets**。
+def release_summary(source_sha):
+    # A manual publish can select an earlier build. Use its own release notes.
+    path = "apps/desktop/resources/release-notes.json"
+    if source_sha == os.environ["GITHUB_SHA"]:
+        text = Path(path).read_text(encoding="utf-8")
+    else:
+        text = gh("api", f"repos/{REPOSITORY}/contents/{path}?ref={source_sha}",
+                  "-H", "Accept: application/vnd.github.raw+json")
+    entries = json.loads(text)["zh-CN"]
+    changes = [line.strip() for line in entries if line.strip() and not line.endswith("更新内容")]
+    if not changes:
+        raise ValueError("The selected build has no Chinese release notes")
+    sections = {"新增": [], "优化": [], "修复": []}
+    summary = changes.pop(0)
+    for change in changes:
+        section = ("修复" if change.startswith("修复") else
+                   "优化" if change.startswith(("优化", "改善", "改进", "提高")) else "新增")
+        sections[section].append(f"- {change}")
+    return "\n\n".join([summary] + [f"## {key}\n\n" + "\n".join(items)
+                                    for key, items in sections.items() if items])
 
-| 平台 | 下载包 | 签名 |
-| --- | --- | --- |
-| Windows x64 | 安装版和便携版 | {windows} |
-| macOS | Apple 芯片和 Intel 版 | {macos} |
-| Linux | AMD64 和 ARM64 的 DEB，另有 XFCE 虚拟桌面包 | |
-| Android ARM64 | Release APK | 已使用仓库的发布密钥签名 |
 
-[对应源码]({repo}/tree/{source_sha}) · [GitHub Actions 构建记录]({repo}/actions/runs/{os.environ['BUILD_RUN_ID']})
-"""
+def release_notes(summary, tag, downloads):
+    rows = [
+        ("windows-x64", "Windows 安装版", "x64"),
+        ("windows-x64-portable", "Windows 便携版", "x64"),
+        ("windows-x86", "Windows 安装版", "x86"),
+        ("windows-x86-portable", "Windows 便携版", "x86"),
+        ("macos-arm64", "macOS", "Apple 芯片（ARM64）"),
+        ("macos-x64", "macOS", "Intel（x86_64）"),
+        ("linux-amd64", "Linux", "AMD64"),
+        ("linux-arm64", "Linux", "ARM64"),
+        ("linux-amd64-virtual-desktop-xfce", "Linux Xfce 虚拟桌面", "AMD64"),
+        ("linux-arm64-virtual-desktop-xfce", "Linux Xfce 虚拟桌面", "ARM64"),
+        ("android-arm64", "Android", "ARM64"),
+    ]
+    lines = [summary, "", "## 下载", ""]
+    if os.environ["BUILD_RUN_ID"] == os.environ["GITHUB_RUN_ID"]:
+        windows = "使用测试签名" if os.environ["WINDOWS_TEST_SIGNED"] == "true" else "未签名"
+        macos = "已签名并通过 Apple 公证" if os.environ["MACOS_SIGNED"] == "true" else "未签名、未公证"
+        lines.extend([f"Windows 安装包{windows}，macOS 安装包{macos}。Android APK 使用 Release 签名。", ""])
+    lines.extend(["| 平台 | 安装包 | 架构 |", "| --- | --- | --- |"])
+    for key, platform, arch in rows:
+        if key in downloads:
+            asset = downloads[key]
+            lines.append(f"| {platform} | [{asset['filename']}]({asset['url']}) | {arch} |")
+    releases = json.loads(gh("release", "list", "--repo", REPOSITORY, "--exclude-drafts",
+                             "--exclude-pre-releases", "--limit", "100", "--json", "tagName"))
+    version = release_order({"version": tag})
+    previous = []
+    for item in releases:
+        candidate = item["tagName"]
+        if not re.fullmatch(r"v[0-9.]+(?:-[0-9]+){0,2}", candidate):
+            continue
+        try:
+            order = release_order({"version": candidate})
+        except ValueError:
+            continue
+        if order < version:
+            previous.append((order, candidate))
+    if previous:
+        before = max(previous)[1]
+        lines.extend(["", f"[完整变更]({REPO_URL}/compare/{before}...{tag})"])
+    return "\n".join(lines) + "\n"
+
+
+def validate_tag(version, tag):
+    # A pushed tag may omit the build date, or use the legacy date-patch order.
+    if not tag.startswith("v"):
+        raise ValueError("Expected a desktop release tag")
+    source, package = version_fields(tag), version_fields(version)
+    if (source["base"] != package["base"] or
+            (source.get("patch") or "0") != (package.get("patch") or "0") or
+            source.get("date") not in (None, package["date"])):
+        raise ValueError(f"Release tag {tag} does not match package version {version}")
 
 
 def main():
     version, android_version, tag, source_sha = (
         os.environ[key] for key in ("VERSION", "ANDROID_VERSION", "RELEASE_TAG", "SOURCE_SHA")
     )
-    artifact_version = r"v\d+\.\d+\.\d+(?:-\d+)?-\d{8}"
+    artifact_version = r"v[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9]{1,4})?-[0-9]{8}"
     if not all(re.fullmatch(artifact_version, value) for value in (version, android_version)):
         raise ValueError("Invalid client artifact version")
-    if not re.fullmatch(r"(?:android-)?v\d+\.\d+\.\d+(?:-\d+){0,2}", tag):
-        raise ValueError("Invalid release tag")
+    validate_tag(version, tag)
     if not re.fullmatch(r"[a-f0-9]{40}", source_sha):
         raise ValueError("Invalid source commit")
 
-    files = release_assets(version, android_version, source_sha)
-    digests = {}
-    for name, path in files.items():
-        with path.open("rb") as stream:
-            digests[name] = "sha256:" + hashlib.file_digest(stream, "sha256").hexdigest()
-
     repository = os.environ["GITHUB_REPOSITORY"]
+    if repository != REPOSITORY:
+        raise ValueError(f"Expected repository {REPOSITORY}")
+    private_key = os.environ.pop("CROSSDESK_UPDATE_PRIVATE_KEY", "")
+    public_key = os.environ.get("CROSSDESK_UPDATE_PUBLIC_KEY", "")
+    if not private_key or not public_key:
+        raise ValueError("An update signing key and matching client public key are required")
+    files = release_assets(version, android_version, source_sha)
+    base = f"{REPO_URL}/releases/download/{tag}/"
+    downloads = downloads_for_files(files.values(), base, private_key, public_key, sign_portable=True)
+    digests = {entry["filename"]: "sha256:" + entry["sha256"] for entry in downloads.values()}
+    if files.keys() != digests.keys():
+        raise ValueError("Release files and update metadata do not match")
+
+    title = f"CrossDesk {version.rsplit('-', 1)[0]}"
+    summary = release_summary(source_sha)
+    manifest = merge_release({"downloads": {}}, version, title, summary, downloads)
+    manifest["tagName"] = tag
+    metadata = Path(os.environ["RUNNER_TEMP"]) / "version.json"
+    metadata.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    files[metadata.name] = metadata
+    digests[metadata.name] = "sha256:" + hashlib.sha256(metadata.read_bytes()).hexdigest()
+
     repo_args = ("--repo", repository)
     ref = gh("api", f"repos/{repository}/git/ref/tags/{tag}", missing="HTTP 404")
     if ref and gh("api", f"repos/{repository}/commits/tags/{tag}", "--jq", ".sha") != source_sha:
@@ -100,12 +174,11 @@ def main():
     view_args = ("release", "view", tag, *repo_args, "--json", "assets,isDraft,targetCommitish,url")
     existing = gh(*view_args, missing="release not found")
     if existing is None:
-        repo_url = f"{os.environ['GITHUB_SERVER_URL']}/{repository}"
         notes = Path(os.environ["RUNNER_TEMP"]) / "client-release-notes.md"
-        notes.write_text(release_notes(version, repo_url, source_sha), encoding="utf-8")
+        notes.write_text(release_notes(summary, tag, downloads), encoding="utf-8")
         target = ("--verify-tag",) if ref else ("--target", source_sha)
         gh("release", "create", tag, *repo_args, *target, "--draft",
-           "--title", f"CrossDesk {version.rsplit('-', 1)[0]}", "--notes-file", str(notes))
+           "--title", title, "--notes-file", str(notes))
         existing = gh(*view_args)
 
     release = json.loads(existing)
@@ -132,7 +205,13 @@ def main():
         if any(verified.get(name) != digest for name, digest in digests.items()):
             raise ValueError("The uploaded packages do not match the build artifacts")
         gh("release", "edit", tag, *repo_args, "--draft=false", "--latest")
-    print(f"Verified {len(files)} release assets at {release['url']}")
+    published = json.loads(gh("api", f"repos/{repository}/releases/tags/{tag}"))
+    assets = {entry["name"]: entry for entry in published["assets"] if entry["state"] == "uploaded"}
+    for name, digest in digests.items():
+        asset = assets.get(name)
+        if not asset or asset["digest"] != digest or asset["browser_download_url"] != base + name:
+            raise ValueError(f"Published asset mismatch for {name}")
+    print(f"Verified {len(files)} release assets at {published['html_url']}")
 
 
 if __name__ == "__main__":

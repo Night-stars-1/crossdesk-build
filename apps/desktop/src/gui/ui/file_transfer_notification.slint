@@ -21,6 +21,8 @@ export component FileTransferNotification inherits Window {
     in property <bool> cancelled;
     in property <bool> can-cancel;
     in property <string> cancel-text;
+    in property <bool> can-open;
+    callback open-requested;
     callback dismissed;
     callback cancel-requested;
 
@@ -28,6 +30,11 @@ export component FileTransferNotification inherits Window {
         width: parent.width; height: parent.height;
         background: WorkbenchStyle.surface;
         outline-color: UiSurface.edge;
+        if root.can-open: TouchArea {
+            width: parent.width; height: parent.height;
+            mouse-cursor: pointer;
+            clicked => { root.open-requested(); }
+        }
         Text {
             x: 16px; y: 8px;
             width: parent.width - 64px - (root.remote-id == "" ? 0px : 108px);

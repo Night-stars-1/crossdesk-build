@@ -13,6 +13,7 @@ namespace crossdesk {
 
 class ConfigCenter;
 class GuiApplication;
+class UnattendedPower;
 
 // Stable application-facing facade. The Slint application and feature
 // controllers remain private implementation details.
@@ -30,7 +31,7 @@ public:
   int RunMacLoginWindow();
 #endif
 #ifdef _WIN32
-  int RunUnattended(void* stop_event, void* heartbeat);
+  int RunUnattended(void* stop_event, UnattendedPower& power);
 #endif
 
 private:

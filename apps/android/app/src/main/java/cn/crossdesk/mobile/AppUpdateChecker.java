@@ -14,6 +14,7 @@ final class AppUpdateChecker {
     private long generation;
     Status status = Status.IDLE;
     String availableVersion = "";
+    String downloadUrl = GitHubRelease.PAGE;
 
     AppUpdateChecker(String currentVersion, Runnable changed) {
         this(currentVersion, RemoteVersionCheck.ReleaseRequest::start,
@@ -51,6 +52,8 @@ final class AppUpdateChecker {
             if (!enabled || token != generation) return;
             request = null;
             String result = data == null ? null : compare.apply(currentVersion, data);
+            downloadUrl = result == null || result.isEmpty()
+                    ? GitHubRelease.PAGE : GitHubRelease.androidDownload(data);
             if (result == null) {
                 status = Status.FAILED;
             } else {

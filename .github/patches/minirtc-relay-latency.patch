@@ -13,12 +13,12 @@ index 402e35c..bcb0cbd 100644
  #if defined(__clang__)
  #pragma clang diagnostic pop
 diff --git a/src/ice/ice_agent.cpp b/src/ice/ice_agent.cpp
-index e2c71db..b650de3 100644
+index f180a7f..24a5ca8 100644
 --- a/src/ice/ice_agent.cpp
 +++ b/src/ice/ice_agent.cpp
-@@ -26,6 +26,14 @@ namespace minirtc {
+@@ -28,6 +28,14 @@ namespace {
  
- namespace {
+ constexpr int64_t kPunchTriggerDelayMs = 250;
  
 +#if defined(MINIRTC_RTT_DIAGNOSTICS)
 +constexpr guint kPathRttWindowMs = 12000;
@@ -31,8 +31,8 @@ index e2c71db..b650de3 100644
  struct UdpPortRange {
    uint16_t first;
    uint16_t last;
-@@ -82,12 +90,13 @@ bool AddTurnRelay(NiceAgent* agent, guint stream_id, const std::string& address,
-   const char* transport = type == NICE_RELAY_TYPE_TURN_UDP ? "UDP" : "TCP";
+@@ -84,12 +92,13 @@ bool AddTurnRelay(NiceAgent* agent, guint stream_id, const std::string& address,
+   const char* transport = type == NICE_RELAY_TYPE_TURN_TLS ? "TLS" : type == NICE_RELAY_TYPE_TURN_UDP ? "UDP" : "TCP";
  
    if (accepted) {
 -    LOG_DEBUG("Registered TURN/{} relay [{}:{}]", transport, address, port);
@@ -48,7 +48,7 @@ index e2c71db..b650de3 100644
    return false;
  }
  
-@@ -214,6 +223,7 @@ int IceAgent::CreateIceAgent(nice_cb_state_changed_t on_state_changed,
+@@ -195,6 +204,7 @@ int IceAgent::CreateIceAgent(nice_cb_state_changed_t on_state_changed,
    p2p_enhancement_enabled_.store(false);
    relay_selected_ms_ = 0;
    punch_log_id_ = 0;
@@ -56,27 +56,10 @@ index e2c71db..b650de3 100644
    punch_early_control_seen_ = false;
    punch_remote_supported_ = false;
    punch_retry_supported_ = false;
-@@ -450,14 +460,30 @@ int IceAgent::CreateIceAgent(nice_cb_state_changed_t on_state_changed,
-     }
+@@ -452,6 +462,20 @@ int IceAgent::CreateIceAgent(nice_cb_state_changed_t on_state_changed,
+                          server.username, server.password, type);
+       }
  
-     if (IsTurnEnabled(turn_mode_)) {
-+      const auto turn_endpoints =
-+          ResolveTurnServerEndpoints(ice_config_, turn_mode_);
-       bool relay_registered = false;
--      for (const auto& server :
--           ResolveTurnServerEndpoints(ice_config_, turn_mode_)) {
-+      for (const auto& server : turn_endpoints) {
-         const auto type =
-             server.tcp ? NICE_RELAY_TYPE_TURN_TCP : NICE_RELAY_TYPE_TURN_UDP;
--        relay_registered |=
--            AddTurnRelay(agent, stream_id_, server.host, server.port,
--                         server.username, server.password, type);
-+        if (!AddTurnRelay(agent, stream_id_, server.host, server.port,
-+                          server.username, server.password, type))
-+          continue;
-+        relay_registered = true;
-+      }
-+
 +      if (relay_registered && n_components_ == 1 && !direct_policy_.enabled()) {
 +        if (g_object_class_find_property(G_OBJECT_GET_CLASS(agent),
 +                                         "path-rtt-window")) {
@@ -89,28 +72,30 @@ index e2c71db..b650de3 100644
 +        } else {
 +          LOG_WARN("libnice lacks ICE path RTT comparison; rebuild dependencies");
 +        }
-       }
- 
++      }
++
        if (!relay_registered || !ice_config_.Fresh()) {
-@@ -479,7 +505,7 @@ int IceAgent::CreateIceAgent(nice_cb_state_changed_t on_state_changed,
+         LOG_WARN("No TURN endpoint could be registered from signaling configuration");
+         if (MiniRtcIsRelayOnly(turn_mode_) || !ice_config_.Fresh()) {
+@@ -471,7 +495,7 @@ int IceAgent::CreateIceAgent(nice_cb_state_changed_t on_state_changed,
      }
  
-     if (IsTurnForced(turn_mode_)) {
+     if (MiniRtcIsRelayOnly(turn_mode_)) {
 -      g_object_set(agent, "force-relay", true, NULL);
 +      g_object_set(agent, "force-relay", true, nullptr);
      }
  
      nice_agent_attach_recv(agent, stream_id_, NICE_COMPONENT_TYPE_RTP,
-@@ -678,7 +704,7 @@ std::string IceAgent::GenerateLocalSdp() {
+@@ -670,7 +694,7 @@ std::string IceAgent::GenerateLocalSdp() {
      local_sdp_ += data_stream_sdp_;
    }
  
--  if (!use_reliable_ice_ && !IsTurnForced(turn_mode_) &&
-+  if (!compare_path_rtt_ && !use_reliable_ice_ && !IsTurnForced(turn_mode_) &&
+-  if (!use_reliable_ice_ && !MiniRtcIsRelayOnly(turn_mode_) &&
++  if (!compare_path_rtt_ && !use_reliable_ice_ && !MiniRtcIsRelayOnly(turn_mode_) &&
        g_object_class_find_property(G_OBJECT_GET_CLASS(agent_.load()),
                                     "relay-upgrade-timeout") != nullptr) {
      local_sdp_ += std::string(kRelayUpgradeAttribute) + "\r\n";
-@@ -697,7 +723,7 @@ std::string IceAgent::GenerateLocalSdp() {
+@@ -690,7 +714,7 @@ std::string IceAgent::GenerateLocalSdp() {
  }
  
  bool IceAgent::CanAdvertiseUdpPunch() const {
@@ -119,7 +104,7 @@ index e2c71db..b650de3 100644
    auto* agent = agent_.load();
    return agent && !destroyed_ &&
           PunchEligible(punch_config_, PunchPlatformSupported(),
-@@ -781,7 +807,8 @@ int IceAgent::SetRemoteSdp(const std::string& remote_sdp) {
+@@ -774,7 +798,8 @@ int IceAgent::SetRemoteSdp(const std::string& remote_sdp) {
    const bool has_upgrade_extension =
        g_object_class_find_property(G_OBJECT_GET_CLASS(agent_.load()),
                                     "relay-upgrade-timeout") != nullptr;
@@ -127,9 +112,9 @@ index e2c71db..b650de3 100644
 +  const bool upgrade = !compare_path_rtt_ && !direct_policy_.enabled() &&
 +                       has_upgrade_extension &&
                         !use_reliable_ice_ && SupportsRelayUpgrade(remote_sdp) &&
-                        !IsTurnForced(turn_mode_);
+                        !MiniRtcIsRelayOnly(turn_mode_);
    p2p_enhancement_enabled_.store(
-@@ -1587,6 +1614,10 @@ void IceAgent::OnIceCheckStatusStatic(NiceAgent*, guint stream_id,
+@@ -1601,6 +1626,10 @@ void IceAgent::OnIceCheckStatusStatic(NiceAgent*, guint stream_id,
      if (g_str_has_prefix(status.c_str(), "relay-upgrade ")) {
        LOG_DEBUG("ICE readiness stream={} component={} session={:016x}: {}",
                  stream_id, component_id, id, status);
@@ -140,7 +125,7 @@ index e2c71db..b650de3 100644
      } else {
        LOG_INFO("ICE readiness stream={} component={}: {}", stream_id,
                 component_id, status);
-@@ -1691,14 +1722,19 @@ void IceAgent::OnNiceSelectedPairStatic(NiceAgent* agent, guint stream,
+@@ -1705,14 +1734,19 @@ void IceAgent::OnNiceSelectedPairStatic(NiceAgent* agent, guint stream,
         remote = std::string(remote ? remote : "")] {
          if (stream == self->stream_id_ && component == NICE_COMPONENT_TYPE_RTP) {
            NiceCandidate *selected_local = nullptr, *selected_remote = nullptr;
@@ -168,7 +153,7 @@ index e2c71db..b650de3 100644
            self->MaybeStartDtls();
          }
 diff --git a/src/ice/ice_agent.h b/src/ice/ice_agent.h
-index b9a6c8e..ea74ad5 100644
+index 140c007..ef885e1 100644
 --- a/src/ice/ice_agent.h
 +++ b/src/ice/ice_agent.h
 @@ -182,6 +182,7 @@ class IceAgent {
@@ -221,10 +206,10 @@ index 44377ab..884878b 100644
 +relay_latency_0.1.24.patch text eol=lf
 diff --git a/thirdparty/libnice/patches/relay_latency_0.1.24.patch b/thirdparty/libnice/patches/relay_latency_0.1.24.patch
 new file mode 100644
-index 0000000..21f5337
+index 0000000..7708f71
 --- /dev/null
 +++ b/thirdparty/libnice/patches/relay_latency_0.1.24.patch
-@@ -0,0 +1,492 @@
+@@ -0,0 +1,498 @@
 +diff --git a/agent/agent-priv.h b/agent/agent-priv.h
 +index 46a7155..6a5a6b9 100644
 +--- a/agent/agent-priv.h
@@ -298,7 +283,7 @@ index 0000000..21f5337
 +       agent->relay_upgrade_timeout = g_value_get_uint (value);
 +       break;
 +diff --git a/agent/conncheck.c b/agent/conncheck.c
-+index 7ee97d5..3db6c78 100644
++index e79e55b..9b5f4a9 100644
 +--- a/agent/conncheck.c
 ++++ b/agent/conncheck.c
 +@@ -77,6 +77,8 @@ static void candidate_check_pair_fail (NiceStream *stream,
@@ -349,7 +334,7 @@ index 0000000..21f5337
 +       nice_address_to_string (&p->local->addr, tmpbuf1);
 +       nice_address_to_string (&p->remote->addr, tmpbuf2);
 +       nice_debug ("Agent %p : Retransmissions failed, giving up on pair %p",
-+@@ -932,6 +943,160 @@ priv_conn_check_tick_relay_upgrade (NiceAgent *agent, NiceStream *stream)
++@@ -932,6 +943,166 @@ priv_conn_check_tick_relay_upgrade (NiceAgent *agent, NiceStream *stream)
 +   return keep_timer_going;
 + }
 + 
@@ -390,7 +375,13 @@ index 0000000..21f5337
 ++    const TurnServer *turn = ((const NiceCandidateImpl *) pair->local)->turn;
 ++
 ++    if (turn && nice_address_is_valid (&turn->server)) {
-++      priv_append_relay_address (text, "local_turn", &turn->server);
+++      /* In proxy mode server can hold the proxy IP instead of the TURN host. */
+++      if (agent->proxy_type != NICE_PROXY_TYPE_NONE && turn->server_address &&
+++          turn->type != NICE_RELAY_TYPE_TURN_UDP)
+++        g_string_append_printf (text, " local_turn=[%s]:%u", turn->server_address,
+++            nice_address_get_port (&turn->server));
+++      else
+++        priv_append_relay_address (text, "local_turn", &turn->server);
 ++      g_string_append_printf (text, " local_turn_transport=%s",
 ++          turn->type == NICE_RELAY_TYPE_TURN_UDP ? "udp" :
 ++          turn->type == NICE_RELAY_TYPE_TURN_TCP ? "tcp" : "tls");
@@ -444,7 +435,7 @@ index 0000000..21f5337
 ++
 ++    if (pair->component_id != component->id || !pair->valid ||
 ++        priv_nomination_check (pair)->state != NICE_CHECK_SUCCEEDED ||
-++        (agent->force_relay && !priv_pair_uses_relay (pair)))
+++        (agent->force_relay && pair->local->type != NICE_CANDIDATE_TYPE_RELAYED))
 ++      continue;
 ++
 ++    if (pair->rtt_us > 0 && (best == NULL || pair->rtt_us < best->rtt_us))
@@ -469,7 +460,7 @@ index 0000000..21f5337
 ++
 ++    if (pair->component_id != component->id || !pair->valid || pair->rtt_us > 0 ||
 ++        check->state != NICE_CHECK_SUCCEEDED ||
-++        (agent->force_relay && !priv_pair_uses_relay (pair)))
+++        (agent->force_relay && pair->local->type != NICE_CANDIDATE_TYPE_RELAYED))
 ++      continue;
 ++    if (check->stun_transactions) {
 ++      pending = TRUE;
@@ -499,7 +490,7 @@ index 0000000..21f5337
 ++
 ++    if (pair->component_id != component->id || pair->rtt_us > 0 ||
 ++        (pair->discovered_pair && pair->discovered_pair->valid) ||
-++        (agent->force_relay && !priv_pair_uses_relay (pair)))
+++        (agent->force_relay && pair->local->type != NICE_CANDIDATE_TYPE_RELAYED))
 ++      continue;
 ++    priv_report_path_rtt (agent, pair, "unmeasured",
 ++        pair->state == NICE_CHECK_FAILED ? "failed" :
@@ -510,7 +501,7 @@ index 0000000..21f5337
 + static gboolean
 + priv_conn_check_tick_stream_nominate (NiceAgent *agent, NiceStream *stream)
 + {
-+@@ -1213,6 +1378,32 @@ priv_conn_check_tick_stream_nominate (NiceAgent *agent, NiceStream *stream)
++@@ -1213,6 +1384,32 @@ priv_conn_check_tick_stream_nominate (NiceAgent *agent, NiceStream *stream)
 +                 "no more pairs to check", agent);
 +           }
 + 
@@ -543,7 +534,7 @@ index 0000000..21f5337
 +           if (!stopping_criterion)
 +             continue;
 + 
-+@@ -2224,6 +2415,8 @@ conn_check_update_selected_pair (NiceAgent *agent, NiceComponent *component,
++@@ -2224,6 +2421,8 @@ conn_check_update_selected_pair (NiceAgent *agent, NiceComponent *component,
 + 
 +     agent_signal_new_selected_pair (agent, pair->stream_id, component->id,
 +         pair->local, pair->remote);
@@ -552,7 +543,7 @@ index 0000000..21f5337
 +   }
 + }
 + 
-+@@ -2303,6 +2496,7 @@ typedef enum {
++@@ -2303,6 +2502,7 @@ typedef enum {
 +   READY_STATUS_WAIT_NOMINATION = 1,
 +   READY_STATUS_WAIT_CHECKS,
 +   READY_STATUS_RELAY_BACKGROUND,
@@ -560,7 +551,7 @@ index 0000000..21f5337
 +   READY_STATUS_COMPLETE
 + } ReadyStatus;
 + 
-+@@ -2329,7 +2523,7 @@ priv_report_ready_status (NiceAgent *agent, NiceStream *stream,
++@@ -2329,7 +2529,7 @@ priv_report_ready_status (NiceAgent *agent, NiceStream *stream,
 +     ReadyStatus status)
 + {
 +   static const gchar *names[] = { "", "waiting-nomination", "waiting-checks",
@@ -569,7 +560,7 @@ index 0000000..21f5337
 +   const gboolean ready = status >= READY_STATUS_RELAY_BACKGROUND;
 +   const gint64 now = g_get_monotonic_time ();
 +   guint candidates = 0, shown = 0, background_direct = 0;
-+@@ -2457,11 +2651,21 @@ void conn_check_update_check_list_state_for_ready (NiceAgent *agent,
++@@ -2457,11 +2657,21 @@ void conn_check_update_check_list_state_for_ready (NiceAgent *agent,
 +         component->have_local_consent &&
 +         component->selected_pair.remote_consent.have &&
 +         priv_relay_upgrade_active (agent, component);
@@ -593,7 +584,7 @@ index 0000000..21f5337
 +       /* Continue through the states to give client code a nice
 +        * logical progression. See http://phabricator.freedesktop.org/D218 for
 +        * discussion. */
-+@@ -3131,7 +3335,9 @@ static unsigned int priv_compute_conncheck_timer (NiceAgent *agent, NiceStream *
++@@ -3131,7 +3341,9 @@ static unsigned int priv_compute_conncheck_timer (NiceAgent *agent, NiceStream *
 +  *
 +  * @return zero on success, non-zero on error
 +  */
@@ -604,7 +595,7 @@ index 0000000..21f5337
 + {
 + 
 +   /* note: following information is supplied:
-+@@ -3224,6 +3430,9 @@ int conn_check_send (NiceAgent *agent, CandidateCheckPair *pair)
++@@ -3223,6 +3435,9 @@ int conn_check_send (NiceAgent *agent, CandidateCheckPair *pair)
 +   }
 + 
 +   stun = priv_add_stun_transaction (pair);
@@ -614,7 +605,7 @@ index 0000000..21f5337
 + 
 +   buffer_len = stun_usage_ice_conncheck_create (&component->stun_agent,
 +       &stun->message, stun->buffer, sizeof(stun->buffer),
-+@@ -3286,6 +3495,10 @@ int conn_check_send (NiceAgent *agent, CandidateCheckPair *pair)
++@@ -3285,6 +3500,10 @@ int conn_check_send (NiceAgent *agent, CandidateCheckPair *pair)
 +     }
 +   }
 +   /* send the conncheck */
@@ -625,7 +616,7 @@ index 0000000..21f5337
 +   if (agent_socket_send (pair->sockptr, &pair->remote->addr,
 +       buffer_len, (gchar *)stun->buffer) < 0) {
 +     if (cand_use)
-+@@ -3303,6 +3516,11 @@ int conn_check_send (NiceAgent *agent, CandidateCheckPair *pair)
++@@ -3302,6 +3521,11 @@ int conn_check_send (NiceAgent *agent, CandidateCheckPair *pair)
 +   return 0;
 + }
 + 
@@ -637,7 +628,7 @@ index 0000000..21f5337
 + /*
 +  * Implemented the pruning steps described in ICE sect 8.1.2
 +  * "Updating States" (ID-19) after a pair has been nominated.
-+@@ -3884,11 +4102,22 @@ static gboolean priv_map_reply_to_conn_check_request (NiceAgent *agent, NiceStre
++@@ -3883,11 +4107,22 @@ static gboolean priv_map_reply_to_conn_check_request (NiceAgent *agent, NiceStre
 + 	  agent->controlling_mode ? "controlling" : "controlled",
 + 	  priv_ice_return_to_string (res), k);
 + 
@@ -660,7 +651,7 @@ index 0000000..21f5337
 + 
 + 	nice_debug ("Agent %p : pair %p MATCHED.", agent, p);
 + 	priv_remove_stun_transaction (p, stun, component);
-+@@ -3962,6 +4191,9 @@ static gboolean priv_map_reply_to_conn_check_request (NiceAgent *agent, NiceStre
++@@ -3961,6 +4196,9 @@ static gboolean priv_map_reply_to_conn_check_request (NiceAgent *agent, NiceStre
 + 	if (!ok_pair)
 + 	  ok_pair = p;
 + 
@@ -718,24 +709,24 @@ index 0000000..21f5337
 +   gboolean gathering_started;
 +   gboolean peer_gathering_done;
 diff --git a/thirdparty/libnice/xmake.lua b/thirdparty/libnice/xmake.lua
-index a1106e8..36440be 100644
+index 0379a29..dd46a23 100644
 --- a/thirdparty/libnice/xmake.lua
 +++ b/thirdparty/libnice/xmake.lua
-@@ -25,6 +25,9 @@ package("libnice")
+@@ -37,6 +37,9 @@ package("libnice")
              "d1db779e29c029209720905a21f1c397b1cd14455fa1f846a9eea416773d1b18")
          add_configs("desktop_wired_preference", {description = "Prefer Ethernet for direct ICE candidates", default = true, type = "boolean", readonly = true})
      end
 +    add_patches("0.1.24", path.join(os.scriptdir(), "patches", "relay_latency_0.1.24.patch"),
-+        "fbcc2cfed5784e358c1f4a77a8ea0fd5fdce8c6215048bc3ca73cdb180683edd")
-+    add_configs("relay_latency_revision", {description = "Compare direct and relayed paths by ICE round-trip time", default = "4", type = "string", readonly = true})
++        "28580e7774dc79871361eebdf163c2a22523ba65af6a8b3661ae9e6ae8a2cddc")
++    add_configs("relay_latency_revision", {description = "Compare direct and relayed paths by ICE round-trip time", default = "5", type = "string", readonly = true})
      if is_plat("macosx") then
          add_frameworks("SystemConfiguration", "CoreFoundation")
      end
 diff --git a/xmake.lua b/xmake.lua
-index 0b6a166..704e90e 100644
+index a2695fd..54f2b6b 100644
 --- a/xmake.lua
 +++ b/xmake.lua
-@@ -43,6 +43,10 @@ add_rules("mode.release", "mode.debug")
+@@ -49,6 +49,10 @@ add_rules("mode.release", "mode.debug")
  set_languages("c++17")
  set_encodings("utf-8")
  
@@ -746,7 +737,7 @@ index 0b6a166..704e90e 100644
  if is_mode("debug") then
      add_defines("SPDLOG_ACTIVE_LEVEL=SPDLOG_LEVEL_DEBUG")
  else
-@@ -133,6 +137,7 @@ includes("thirdparty")
+@@ -139,6 +143,7 @@ includes("thirdparty")
  if is_os("windows") then
      add_defines("_WEBSOCKETPP_CPP11_INTERNAL_")
      add_cxflags("/WX")

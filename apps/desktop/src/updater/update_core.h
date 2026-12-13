@@ -7,6 +7,7 @@
 #ifndef _UPDATE_CORE_H_
 #define _UPDATE_CORE_H_
 
+#include "network/https_proxy.h"
 #include <atomic>
 #include <cstdint>
 #include <filesystem>
@@ -33,14 +34,13 @@ Artifact VerifyEnvelope(const std::string& envelope, const std::string& public_k
 std::string PublicKey();
 std::string BuildVersion();
 std::string PlatformKey(const fs::path& executable, bool portable = false);
-std::string DownloadUrl(const std::string& manifest, const std::string& platform,
-                        const std::string& version);
-std::string SignedDownload(const std::string& manifest, const std::string& platform);
+std::string ExpectedFilename(const std::string& platform, const std::string& version);
 std::string Sha256(const std::string& value);
 void VerifyPackage(const fs::path& file, const Artifact& artifact);
 void CopyPackage(const fs::path& source, const fs::path& destination, const Artifact& artifact);
 void DownloadPackage(const Artifact& artifact, const fs::path& destination,
-                     std::atomic<int>& progress, const std::atomic<bool>& cancel);
+                     std::atomic<int>& progress, const std::atomic<bool>& cancel,
+                     const HttpProxyRoute& proxy = {});
 std::string ReadText(const fs::path& file, std::size_t maximum = 65536);
 void WriteText(const fs::path& file, const std::string& text);
 fs::path PrivateDirectory();
