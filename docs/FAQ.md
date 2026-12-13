@@ -22,6 +22,16 @@
 
 ## macOS 有连接但黑屏，或无法操作键鼠
 
+**只有开机登录窗口不能操作，进入桌面后一切正常**时，先保留现有授权。确认控制端没有开启“仅查看”，尝试移动指针、点击用户头像并按一下 Tab。然后在本机登录，查看刚才的登录窗口日志。排查时无需输入或提供密码。
+
+```sh
+grep -E 'Build identity:|LoginWindow:|Remote pointer input received|Remote input result:|Mouse command skipped' "$HOME/Library/Logs/CrossDesk/loginwindow/crossdesk.log" | tail -n 25
+```
+
+看最近一次 `LoginWindow: starting` 之后的记录。`post_events=false` 表示这个会话没有通过系统的事件发送权限检查。`input received, queued=true` 表示输入已到达并进入队列。`event submitted` 表示应用已向 macOS 提交事件，登录界面是否响应仍需看实际画面。诊断只记录各阶段的首次状态，不包含按键内容和指针坐标。
+
+**登录后也无法查看画面或操作键鼠**时，按以下步骤检查桌面权限。
+
 在“系统设置 → 隐私与安全性”中检查 CrossDesk 的屏幕录制与辅助功能权限。更换应用位置或签名、更新开发构建后，可能需要重新授权并重启应用。
 
 同一团队正式签名且应用标识与签名要求兼容的版本，正常升级通常可以沿用权限。从未签名或 ad-hoc 旧版升级到 Developer ID 版后，退出旧版并启动新版，新版会在后台处理当前用户的辅助功能和录屏权限迁移，再引导重新授权。每项权限的完成状态会单独保存。
@@ -143,6 +153,12 @@ CrossDesk 会自动选择可用的采集方式，并尝试使用随 Windows 安�
 | iOS artifact cannot be installed directly | Install from the [App Store](https://apps.apple.com/app/id6828859211), or sign the unsigned build yourself. See [iOS installation](../apps/ios/README.md). |
 
 ### Repair macOS permissions
+
+If only the login window ignores input and the desktop works after sign-in, leave the desktop permissions in place. Turn off view-only mode, move the pointer, click the account icon and press Tab. After signing in locally, check the latest session in `~/Library/Logs/CrossDesk/loginwindow/crossdesk.log`. You do not need to share a password or a full log.
+
+`post_events=false` means the login session did not pass the event posting permission check. `input received, queued=true` confirms that the host queued an input event. `event submitted` indicates submission to macOS. Check the screen for an actual response. These diagnostics omit keystrokes and pointer coordinates.
+
+If the problem also affects the desktop, check its permissions below.
 
 Release upgrades with compatible signing identities normally retain permissions. After upgrading an unsigned or ad-hoc build to Developer ID, quit the old app and launch the new version. It migrates Accessibility and Screen Recording in the background for the current user, then guides you through authorization. Completion is saved separately for each permission.
 

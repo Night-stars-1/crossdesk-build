@@ -41,6 +41,7 @@ namespace crossdesk::unlock { struct HostExchange; }
 #include "runtime/trusted_devices.h"
 #ifdef __APPLE__
 #include "platform/macos/gui/runtime/mac_permission_migration.h"
+#include "platform/macos/input/mac_login_window_input.h"
 #endif
 #ifdef _WIN32
 #include "local_host_channel.h"
@@ -334,7 +335,7 @@ class GuiRuntime : protected gui_detail::GuiState {
   void RefreshMacPermissionStatus(bool force);
   bool EnsureMacScreenRecordingPermission();
   bool EnsureMacAccessibilityPermission();
-  static bool MacLoginWindowActive();
+  std::unique_ptr<MacLoginWindowInput> mac_login_input_;
 #endif
 
   PrivacyController privacy_;

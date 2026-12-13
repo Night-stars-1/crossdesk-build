@@ -10,6 +10,7 @@
 
 #include "keyboard_converter.h"
 #include "../mac_injected_event.h"
+#include "../mac_login_window_input.h"
 #include "../macos_modifier_keys.h"
 #include "rd_log.h"
 
@@ -386,8 +387,8 @@ static CGEventRef ProcessReleaseCallback(CGEventTapProxy, CGEventType type,
   return event;
 }
 
-PlatformKeyboardCapturer::PlatformKeyboardCapturer()
-    : event_tap_(nullptr), run_loop_source_(nullptr) {}
+PlatformKeyboardCapturer::PlatformKeyboardCapturer(MacLoginWindowInput* login_input)
+    : login_input_(login_input) {}
 
 PlatformKeyboardCapturer::~PlatformKeyboardCapturer() { Unhook(); }
 
@@ -571,14 +572,15 @@ int PlatformKeyboardCapturer::SendKeyboardCommand(int key_code, bool is_down,
         ? static_cast<CGKeyCode>(kVK_ANSI_KeypadEnter)
         : static_cast<CGKeyCode>(key_it->second);
 
-    CGEventSourceRef source =
-        CGEventSourceCreate(kCGEventSourceStateHIDSystemState);
+    if (login_input_ && !login_input_->CanPost()) return -1;
+    CGEventSourceRef source = login_input_ ? login_input_->source()
+        : CGEventSourceCreate(kCGEventSourceStateHIDSystemState);
     if (!source) {
       LOG_ERROR("CGEventSourceCreate failed");
       return -1;
     }
     CGEventRef event = CGEventCreateKeyboardEvent(source, cg_key_code, is_down);
-    CFRelease(source);
+    if (!login_input_) CFRelease(source);
     if (!event) {
       LOG_ERROR("CGEventCreateKeyboardEvent failed");
       return -1;
@@ -609,28 +611,31 @@ int PlatformKeyboardCapturer::SendKeyboardCommand(int key_code, bool is_down,
     CGEventSetFlags(event, flags);
     CGEventSetIntegerValueField(event, kCGEventSourceUserData,
                                kCrossDeskInjectedEvent);
-    CGEventPost(kCGHIDEventTap, event);
+    const bool posted = PostMacInput(event, login_input_);
     CFRelease(event);
+    if (!posted) return -1;
 
     // F1-F12 keys often require the FN key to be pressed on Mac keyboards, so
     // we simulate the FN key release when an F1-F12 key is released.
     if (IsFunctionKey(cg_key_code) && !is_down) {
-      CGEventRef fn_release_event =
-          CGEventCreateKeyboardEvent(NULL, fn_key_code_, false);
+      CGEventRef fn_release_event = CGEventCreateKeyboardEvent(
+          login_input_ ? login_input_->source() : nullptr, fn_key_code_, false);
       if (!fn_release_event) {
         LOG_ERROR("CGEventCreateKeyboardEvent failed for fn release");
         return -1;
       }
       CGEventSetIntegerValueField(fn_release_event, kCGEventSourceUserData,
                                  kCrossDeskInjectedEvent);
-      CGEventPost(kCGHIDEventTap, fn_release_event);
+      const bool released = PostMacInput(fn_release_event, login_input_);
       CFRelease(fn_release_event);
+      if (!released) return -1;
     }
   }
 
   return 0;
 }
 int PlatformKeyboardCapturer::SendTextCommand(const std::string& text) {
+  if (!SupportsTextInput()) return -1;
   if (text.empty() || text.size() > kMaxTextInputBytes) return -1;
   CFStringRef string = CFStringCreateWithBytes(
       kCFAllocatorDefault, reinterpret_cast<const UInt8*>(text.data()),

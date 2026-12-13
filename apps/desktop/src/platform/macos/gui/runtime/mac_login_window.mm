@@ -67,8 +67,6 @@ bool OwnedPath(const std::filesystem::path& path, bool directory = false) {
 }
 }  // namespace
 
-bool GuiRuntime::MacLoginWindowActive() { return AtLoginWindow(); }
-
 // launchd starts this job only in LoginWindow. The installer arranges the
 // switch to the console owner's uid before launching any CrossDesk code.
 // Exit successfully on disabled/incomplete setups so launchd doesn't retry.
@@ -120,6 +118,12 @@ int GuiApplication::RunMacLoginWindow() {
     LOG_ERROR("LoginWindow: SDL event initialization failed: {}", SDL_GetError());
     return 1;
   }
+  mac_login_input_ = std::make_unique<MacLoginWindowInput>(AtLoginWindow);
+  if (!mac_login_input_->source()) {
+    LOG_WARN("LoginWindow: Quartz session event source unavailable");
+    SDL_Quit();
+    return AtLoginWindow() ? 1 : 0;
+  }
   devices_.Initialize();
   Clock::time_point next_attempt{}, next_check{};
   bool retry_permissions = false;
@@ -132,6 +136,7 @@ int GuiApplication::RunMacLoginWindow() {
         if (!config_center_->IsEnableAutostart()) break;
         const bool screen = CheckScreenRecordingPermission();
         const bool input = CheckAccessibilityPermission();
+        mac_login_input_->RefreshAccess(input);
         if (!screen || !input) {
           LOG_WARN("LoginWindow: macOS permissions unavailable (screen={}, input={})",
                    screen, input);

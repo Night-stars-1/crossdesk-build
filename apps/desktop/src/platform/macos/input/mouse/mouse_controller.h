@@ -17,9 +17,11 @@
 
 namespace crossdesk {
 
+class MacLoginWindowInput;
+
 class PlatformMouseController final : public MouseController {
  public:
-  PlatformMouseController();
+  explicit PlatformMouseController(MacLoginWindowInput* login_input = nullptr);
   ~PlatformMouseController() override;
 
  public:
@@ -44,6 +46,7 @@ class PlatformMouseController final : public MouseController {
   int BeginClick(ClickTracker& tracker, int x, int y);
   int EndClick(ClickTracker& tracker, int x, int y);
 
+  MacLoginWindowInput* const login_input_;
   std::vector<DisplayInfo> display_info_list_;
   bool left_dragging_ = false;
   bool right_dragging_ = false;

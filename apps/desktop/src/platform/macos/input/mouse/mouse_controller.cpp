@@ -1,5 +1,6 @@
 #include "mouse_controller.h"
 #include "../mac_injected_event.h"
+#include "../mac_login_window_input.h"
 #include "../macos_modifier_keys.h"
 
 #include <remote_action.h>
@@ -80,7 +81,8 @@ bool AbsoluteMouseLocation(const Mouse& mouse, const std::vector<DisplayInfo>& d
 
 }  // namespace
 
-PlatformMouseController::PlatformMouseController() {}
+PlatformMouseController::PlatformMouseController(MacLoginWindowInput* login_input)
+    : login_input_(login_input) {}
 
 PlatformMouseController::~PlatformMouseController() {}
 
@@ -109,12 +111,14 @@ unsigned PlatformMouseController::ReleasePressedButtons(unsigned mask) {
   for (unsigned i = 0; i < 3; ++i) {
     const unsigned bit = 1u << i;
     if (!(pressed & bit)) continue;
-    const auto event = CGEventCreateMouseEvent(nullptr, types[i], point, buttons[i]);
+    const auto event = CGEventCreateMouseEvent(
+        login_input_ ? login_input_->source() : nullptr, types[i], point, buttons[i]);
     if (!event) continue;
     SetPointerModifierFlags(event, 0);
     CGEventSetIntegerValueField(event, kCGEventSourceUserData, kCrossDeskInjectedEvent);
-    CGEventPost(kCGHIDEventTap, event);
+    const bool posted = PostMacInput(event, login_input_);
     CFRelease(event);
+    if (!posted) continue;
     pressed_buttons_ &= ~bit;
     if (i == 0) { left_dragging_ = false; left_click_tracker_ = {}; }
     if (i == 1) { right_dragging_ = false; right_click_tracker_ = {}; }
@@ -168,6 +172,7 @@ int PlatformMouseController::SendMouseCommand(RemoteAction remote_action,
   }
 
   const Mouse& mouse = remote_action.m;
+  const auto session_source = login_input_ ? login_input_->source() : nullptr;
   CGPoint mouse_point{};
   long dx = 0, dy = 0;
   if (mouse.relative) {
@@ -198,7 +203,7 @@ int PlatformMouseController::SendMouseCommand(RemoteAction remote_action,
       mouse_type = kCGEventLeftMouseDown;
       click_state = BeginClick(left_click_tracker_, tracked_mouse_pos_x,
                                tracked_mouse_pos_y);
-      mouse_event = CGEventCreateMouseEvent(NULL, mouse_type, mouse_point,
+      mouse_event = CGEventCreateMouseEvent(session_source, mouse_type, mouse_point,
                                             kCGMouseButtonLeft);
       SetClickState(mouse_event, click_state);
       break;
@@ -206,7 +211,7 @@ int PlatformMouseController::SendMouseCommand(RemoteAction remote_action,
       mouse_type = kCGEventLeftMouseUp;
       click_state = EndClick(left_click_tracker_, tracked_mouse_pos_x,
                              tracked_mouse_pos_y);
-      mouse_event = CGEventCreateMouseEvent(NULL, mouse_type, mouse_point,
+      mouse_event = CGEventCreateMouseEvent(session_source, mouse_type, mouse_point,
                                             kCGMouseButtonLeft);
       SetClickState(mouse_event, click_state);
       break;
@@ -214,7 +219,7 @@ int PlatformMouseController::SendMouseCommand(RemoteAction remote_action,
       mouse_type = kCGEventRightMouseDown;
       click_state = BeginClick(right_click_tracker_, tracked_mouse_pos_x,
                                tracked_mouse_pos_y);
-      mouse_event = CGEventCreateMouseEvent(NULL, mouse_type, mouse_point,
+      mouse_event = CGEventCreateMouseEvent(session_source, mouse_type, mouse_point,
                                             kCGMouseButtonRight);
       SetClickState(mouse_event, click_state);
       break;
@@ -222,7 +227,7 @@ int PlatformMouseController::SendMouseCommand(RemoteAction remote_action,
       mouse_type = kCGEventRightMouseUp;
       click_state = EndClick(right_click_tracker_, tracked_mouse_pos_x,
                              tracked_mouse_pos_y);
-      mouse_event = CGEventCreateMouseEvent(NULL, mouse_type, mouse_point,
+      mouse_event = CGEventCreateMouseEvent(session_source, mouse_type, mouse_point,
                                             kCGMouseButtonRight);
       SetClickState(mouse_event, click_state);
       break;
@@ -230,7 +235,7 @@ int PlatformMouseController::SendMouseCommand(RemoteAction remote_action,
       mouse_type = kCGEventOtherMouseDown;
       click_state = BeginClick(middle_click_tracker_, tracked_mouse_pos_x,
                                tracked_mouse_pos_y);
-      mouse_event = CGEventCreateMouseEvent(NULL, mouse_type, mouse_point,
+      mouse_event = CGEventCreateMouseEvent(session_source, mouse_type, mouse_point,
                                             kCGMouseButtonCenter);
       SetClickState(mouse_event, click_state);
       break;
@@ -238,21 +243,22 @@ int PlatformMouseController::SendMouseCommand(RemoteAction remote_action,
       mouse_type = kCGEventOtherMouseUp;
       click_state = EndClick(middle_click_tracker_, tracked_mouse_pos_x,
                              tracked_mouse_pos_y);
-      mouse_event = CGEventCreateMouseEvent(NULL, mouse_type, mouse_point,
+      mouse_event = CGEventCreateMouseEvent(session_source, mouse_type, mouse_point,
                                             kCGMouseButtonCenter);
       SetClickState(mouse_event, click_state);
       break;
     case MouseFlag::wheel_vertical:
     case MouseFlag::wheel_horizontal: {
-      const auto source = CGEventSourceCreate(kCGEventSourceStateHIDSystemState);
+      const auto source = session_source ? session_source
+          : CGEventSourceCreate(kCGEventSourceStateHIDSystemState);
       if (!source) return -1;
       // Inherit the marker so scroll smoothers can retag copies of this event.
-      CGEventSourceSetUserData(source, kCrossDeskInjectedEvent);
+      if (!session_source) CGEventSourceSetUserData(source, kCrossDeskInjectedEvent);
       const bool vertical = mouse.flag == MouseFlag::wheel_vertical;
       mouse_event = CGEventCreateScrollWheelEvent(source, kCGScrollEventUnitLine, 2,
                                                   vertical ? mouse.s : 0, vertical ? 0 : mouse.s);
       if (mouse_event && remote_action.mouse_display >= 0) CGEventSetLocation(mouse_event, mouse_point);
-      CFRelease(source);
+      if (!session_source) CFRelease(source);
       break;
     }
     default:
@@ -271,7 +277,7 @@ int PlatformMouseController::SendMouseCommand(RemoteAction remote_action,
       }
 
       mouse_event =
-          CGEventCreateMouseEvent(NULL, mouse_type, mouse_point, mouse_button);
+          CGEventCreateMouseEvent(session_source, mouse_type, mouse_point, mouse_button);
       break;
   }
 
@@ -286,8 +292,9 @@ int PlatformMouseController::SendMouseCommand(RemoteAction remote_action,
       CGEventSetIntegerValueField(mouse_event, kCGEventSourceUserData,
                                   kCrossDeskInjectedEvent);
     }
-    CGEventPost(kCGHIDEventTap, mouse_event);
+    const bool posted = PostMacInput(mouse_event, login_input_);
     CFRelease(mouse_event);
+    if (!posted) return -1;
     const int flag = static_cast<int>(remote_action.m.flag);
     if (flag >= 1 && flag <= 6) {
       const unsigned bit = 1u << ((flag - 1) / 2);

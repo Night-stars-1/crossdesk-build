@@ -156,11 +156,13 @@ uint64_t SessionDeviceManager::RecordCaptureCadence(
 }
 
 void SessionDeviceManager::Initialize() {
+  screen_capturer_factory_ = new ScreenCapturerFactory();
 #ifdef __APPLE__
   if (!owner_.IsMacLoginWindowHost()) mac_keyboard_source_.Refresh();
-#endif
-  screen_capturer_factory_ = new ScreenCapturerFactory();
+  device_controller_factory_ = new DeviceControllerFactory(owner_.mac_login_input_.get());
+#else
   device_controller_factory_ = new DeviceControllerFactory();
+#endif
   keyboard_capturer_ =
       static_cast<KeyboardCapturer *>(device_controller_factory_->Create(
           DeviceControllerFactory::Device::Keyboard));

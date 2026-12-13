@@ -67,8 +67,6 @@ bool LoginWindowControlAllowed(std::string_view stream, const char* data,
     case ControlType::keyboard:
     case ControlType::keyboard_state:
       return stream == kKeyboardStream || stream == kWebControlStream;
-    case ControlType::text_input:
-      return stream == kKeyboardStream;
     case ControlType::display_id:
     case ControlType::video_settings:
       return stream == kControlStream || stream == kWebControlStream;
@@ -180,9 +178,15 @@ void PeerEventHandler::OnReceiveDataBuffer(
   const auto viewer = runtime->FindRemoteSession(remote_id);
   if (viewer && viewer->peer_events_.get() != handler) return;
   if (login_window) {
-    if (viewer || !runtime->IsAuthorizedController(remote_id) ||
-        !LoginWindowControlAllowed(source_id, data, size))
+    if (viewer || !runtime->IsAuthorizedController(remote_id)) return;
+    if (!LoginWindowControlAllowed(source_id, data, size)) {
+#ifdef __APPLE__
+      if (runtime->mac_login_input_ &&
+          (source_id == kMouseStream || source_id == kKeyboardStream))
+        runtime->mac_login_input_->Filtered(source_id == kKeyboardStream);
+#endif
       return;
+    }
   } else if (!viewer) {
     const bool trusted = runtime->TrustedControllerAllowed(remote_id);
 #ifdef _WIN32
@@ -521,8 +525,17 @@ void PeerEventHandler::OnReceiveDataBuffer(
     if (remote_action.type == ControlType::touch_frame && source_id != runtime->mouse_label_) return;
     if (remote_action.type == ControlType::text_input &&
         source_id != runtime->keyboard_label_) return;
-    if (runtime->remote_input_.Push(remote_id, remote_action) ==
-        RemoteInputDispatcher::Result::overflow)
+    const auto result = runtime->remote_input_.Push(remote_id, remote_action);
+#ifdef __APPLE__
+    if (runtime->mac_login_input_ && (remote_action.type == ControlType::mouse ||
+                                     remote_action.type == ControlType::keyboard)) {
+      runtime->mac_login_input_->Received(
+          remote_action.type == ControlType::keyboard,
+          result == RemoteInputDispatcher::Result::queued ||
+              result == RemoteInputDispatcher::Result::coalesced);
+    }
+#endif
+    if (result == RemoteInputDispatcher::Result::overflow)
       LOG_WARN(
           "Remote input queue overflow: clearing stale input and releasing "
           "keys/buttons");
@@ -793,8 +806,13 @@ void PeerEventHandler::OnReceiveDataBuffer(
 InputOutcome GuiRuntime::ApplyRemoteInput(const std::string& remote_id,
                                   const RemoteAction& remote_action) {
 #ifdef __APPLE__
-  // Discard queued login-window input as soon as the console changes hands.
-  if (IsMacLoginWindowHost() && !MacLoginWindowActive()) return InputOutcome::ignored;
+  // Discard queued input on session changes or loss of posting access.
+  if (IsMacLoginWindowHost()) {
+    if (!mac_login_input_) return InputOutcome::ignored;
+    const bool allowed = remote_action.type == ControlType::display_id
+        ? mac_login_input_->Active() : mac_login_input_->CanPost();
+    if (!allowed) return InputOutcome::ignored;
+  }
 #endif
   if (!IsAuthorizedController(remote_id)) return InputOutcome::ignored;
   if (remote_action.type == ControlType::mouse && remote_action.m.relative &&

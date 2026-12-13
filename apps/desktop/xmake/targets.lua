@@ -532,6 +532,7 @@ function setup_targets()
             add_frameworks("Carbon", {public = true})
             add_files("apps/desktop/src/platform/macos/input/mouse/*.cpp",
                 "apps/desktop/src/platform/macos/input/keyboard/*.cpp",
+                "apps/desktop/src/platform/macos/input/mac_login_window_input.cpp",
                 "apps/desktop/src/platform/macos/input/device_controller_factory.cpp")
             add_includedirs("apps/desktop/src/platform/macos/input/mouse",
                 "apps/desktop/src/platform/macos/input/keyboard",

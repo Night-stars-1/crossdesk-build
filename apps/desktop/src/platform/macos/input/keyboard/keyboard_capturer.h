@@ -18,9 +18,11 @@
 
 namespace crossdesk {
 
+class MacLoginWindowInput;
+
 class PlatformKeyboardCapturer final : public KeyboardCapturer {
  public:
-  PlatformKeyboardCapturer();
+  explicit PlatformKeyboardCapturer(MacLoginWindowInput* login_input = nullptr);
   ~PlatformKeyboardCapturer() override;
 
  public:
@@ -30,7 +32,7 @@ class PlatformKeyboardCapturer final : public KeyboardCapturer {
     return event_tap_ && CGEventTapIsEnabled(event_tap_) &&
            (!release_source_ || CGEventTapIsEnabled(release_tap_));
   }
-  bool SupportsTextInput() const override { return true; }
+  bool SupportsTextInput() const override { return !login_input_; }
   int SendTextCommand(const std::string& text) override;
   int SendKeyboardCommand(int key_code, bool is_down,
                           uint32_t scan_code = 0,
@@ -57,6 +59,7 @@ class PlatformKeyboardCapturer final : public KeyboardCapturer {
   CGEventFlags ModifierSides(CGEventFlags flags) const;
   void SyncModifiers(CGEventFlags allowed_inferred);
 
+  MacLoginWindowInput* const login_input_;
   CFMachPortRef event_tap_ = nullptr;
   CFRunLoopSourceRef run_loop_source_ = nullptr;
   CFMachPortRef release_tap_ = nullptr;

@@ -8,9 +8,9 @@ namespace crossdesk {
 DeviceController* DeviceControllerFactory::Create(Device device) {
   switch (device) {
     case Mouse:
-      return new PlatformMouseController();
+      return new PlatformMouseController(login_input_);
     case Keyboard:
-      return new PlatformKeyboardCapturer();
+      return new PlatformKeyboardCapturer(login_input_);
     default:
       return nullptr;
   }

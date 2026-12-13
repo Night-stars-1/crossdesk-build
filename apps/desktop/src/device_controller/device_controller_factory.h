@@ -11,6 +11,10 @@
 
 namespace crossdesk {
 
+#ifdef __APPLE__
+class MacLoginWindowInput;
+#endif
+
 class DeviceControllerFactory {
  public:
   enum Device { Mouse = 0, Keyboard };
@@ -20,6 +24,13 @@ class DeviceControllerFactory {
 
  public:
   DeviceController* Create(Device device);
+#ifdef __APPLE__
+  explicit DeviceControllerFactory(MacLoginWindowInput* login_input = nullptr)
+      : login_input_(login_input) {}
+
+ private:
+  MacLoginWindowInput* const login_input_;
+#endif
 };
 }  // namespace crossdesk
 #endif
