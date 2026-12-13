@@ -55,8 +55,17 @@ def release_assets(version, android_version, source_sha):
     return files
 
 
-def release_summary(source_sha):
-    # A manual publish can select an earlier build. Use its own release notes.
+def release_summary(source_sha, version):
+    # A patch may be published from an already verified build. Use notes for
+    # its exact dated version in both the updater and the GitHub Release.
+    notes = Path(".github/release-notes") / f"{version}.md"
+    if notes.is_file():
+        summary = notes.read_text(encoding="utf-8").strip()
+        if not summary:
+            raise ValueError(f"Empty release notes for {version}")
+        return summary
+
+    # Otherwise use the selected build's own release notes.
     path = "apps/desktop/resources/release-notes.json"
     if source_sha == os.environ["GITHUB_SHA"]:
         text = Path(path).read_text(encoding="utf-8")
@@ -89,7 +98,7 @@ def macos_signing_note(version):
         raise ValueError("macOS packages have different signing modes or self-signed certificates")
     mode = modes.pop()
     if re.fullmatch(r"self-signed [0-9A-F]{40}", mode):
-        return "macOS 应用使用固定的自签名证书，安装包未经 Apple 公证。首次切换签名时可能需要重新授权录屏和辅助功能。"
+        return "macOS 应用使用固定的自签名证书。外层 `.pkg` 安装包未签名，未经 Apple 公证。首次切换签名时可能需要重新授权录屏和辅助功能。"
     if mode == "developer-id":
         return "macOS 安装包已使用 Developer ID 签名并通过 Apple 公证。"
     if mode == "ad-hoc":
@@ -181,7 +190,7 @@ def main():
         raise ValueError("Release files and update metadata do not match")
 
     title = f"CrossDesk {version.rsplit('-', 1)[0]}"
-    summary = release_summary(source_sha)
+    summary = release_summary(source_sha, version)
     manifest = merge_release({"downloads": {}}, version, title, summary, downloads)
     manifest["tagName"] = tag
     metadata = Path(os.environ["RUNNER_TEMP"]) / "version.json"
