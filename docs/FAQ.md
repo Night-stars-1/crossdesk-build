@@ -22,13 +22,15 @@
 
 ## macOS 有连接但黑屏，或无法操作键鼠
 
-**只有开机登录窗口不能操作，进入桌面后一切正常**时，先保留现有授权。确认控制端没有开启“仅查看”，尝试移动指针、点击用户头像并按一下 Tab。然后在本机登录，查看刚才的登录窗口日志。排查时无需输入或提供密码。
+**只有开机登录窗口不能操作，进入桌面后一切正常**时，先保留现有授权。确认控制端没有开启“仅查看”。将指针明显移开一段距离，停一秒，再点击用户头像或按 Tab，观察 Mac 上的选中状态或焦点是否改变。仅看到 Android 端的指针移动不能确认 Mac 已响应。排查时无需远程输入或提供密码。本机登录后查看最近一次启动的记录。
 
 ```sh
 grep -E 'Build identity:|LoginWindow:|Remote pointer input received|Remote input result:|Mouse command skipped' "$HOME/Library/Logs/CrossDesk/loginwindow/crossdesk.log" | tail -n 25
 ```
 
 看最近一次 `LoginWindow: starting` 之后的记录。`post_events=false` 表示这个会话没有通过系统的事件发送权限检查。`input received, queued=true` 表示输入已到达并进入队列。`event submitted` 表示应用已向 macOS 提交事件，登录界面是否响应仍需看实际画面。诊断只记录各阶段的首次状态，不包含按键内容和指针坐标。
+
+如果日志包含 `Quartz session`，可从 `on_console` 判断应用所在的图形会话是否在本机控制台。指针停下后，`pointer feedback` 中的 `moved` 表示 Mac 上的指针位置是否有明显变化，`at_target` 表示是否接近远端请求的位置。在原地点击或连续移动时可能没有这条记录。这个检查无法确认按钮点击和键盘输入是否生效。
 
 **登录后也无法查看画面或操作键鼠**时，按以下步骤检查桌面权限。
 
@@ -154,9 +156,11 @@ CrossDesk 会自动选择可用的采集方式，并尝试使用随 Windows 安�
 
 ### Repair macOS permissions
 
-If only the login window ignores input and the desktop works after sign-in, leave the desktop permissions in place. Turn off view-only mode, move the pointer, click the account icon and press Tab. After signing in locally, check the latest session in `~/Library/Logs/CrossDesk/loginwindow/crossdesk.log`. You do not need to share a password or a full log.
+If only the login window ignores input and the desktop works after sign-in, leave the desktop permissions in place. Turn off view-only mode, move the pointer a visible distance and pause for a second. Click the account icon or press Tab and check for a focus change on the Mac. Android may display a moving pointer even when the Mac cursor stays still. After signing in locally, check the latest session in `~/Library/Logs/CrossDesk/loginwindow/crossdesk.log`. You do not need to share a password or a full log.
 
 `post_events=false` means the login session did not pass the event posting permission check. `input received, queued=true` confirms that the host queued an input event. `event submitted` indicates submission to macOS. Check the screen for an actual response. These diagnostics omit keystrokes and pointer coordinates.
+
+When available, `on_console` reports whether the app's Quartz session is on the console. After a pause in pointer input, `pointer feedback` reports whether the Mac cursor moved and whether it ended near the requested target. A click in place or continuous motion may produce no sample. Cursor feedback cannot confirm a click or keystroke.
 
 If the problem also affects the desktop, check its permissions below.
 

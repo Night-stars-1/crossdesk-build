@@ -3,6 +3,8 @@
 #include <CoreGraphics/CoreGraphics.h>
 
 #include <atomic>
+#include <chrono>
+#include <mutex>
 
 namespace crossdesk {
 
@@ -22,6 +24,7 @@ class MacLoginWindowInput final {
   void Filtered(bool keyboard);
   void Received(bool keyboard, bool queued);
   bool Post(CGEventRef event);
+  void CheckPointerPosition();
 
  private:
   enum Stage : unsigned {
@@ -29,14 +32,23 @@ class MacLoginWindowInput final {
     kPointerRejected = 4, kKeyboardRejected = 8,
     kPointerPosted = 16, kKeyboardPosted = 32,
     kPointerFiltered = 64, kKeyboardFiltered = 128,
+    kButtonDownPosted = 256,
   };
   bool First(Stage stage);
+  void TrackPointerTarget(CGPoint target);
 
   bool (*const active_)();
   const CGEventSourceRef source_;
   std::atomic<bool> access_{false};
   std::atomic<unsigned> stages_{0};
   bool checked_ = false;
+
+  // Coalesce one burst of authorized pointer input on the worker. Read the
+  // cursor back on the host loop, without blocking input or logging positions.
+  std::mutex pointer_mutex_;
+  std::chrono::steady_clock::time_point check_after_{};
+  CGPoint initial_{}, target_{};
+  bool checked_pointer_ = false;
 };
 
 // Ordinary desktop sessions retain their existing HID event path.

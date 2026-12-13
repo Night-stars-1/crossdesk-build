@@ -18,6 +18,12 @@
 
 namespace crossdesk {
 namespace {
+// This executable also runs as a LoginWindow agent. Declare that role in
+// the signed Mach-O image, as in Apple's IOHIDFamily pre-login targets.
+// The agent still runs as the bound user and checks session and TCC access.
+[[gnu::used, gnu::section("__CGPreLoginApp,__cgpreloginapp")]]
+constexpr char kLoginWindowApplication = 0;
+
 std::atomic<bool> terminating{false};
 static_assert(std::atomic<bool>::is_always_lock_free);
 
@@ -151,6 +157,7 @@ int GuiApplication::RunMacLoginWindow() {
       }
       TickControllerTrust();
       devices_.UpdateInteractions();
+      mac_login_input_->CheckPointerPosition();
       ShareLocalCursorState();
       // Service native screen/input callbacks without creating a GUI window.
       CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.016, false);
