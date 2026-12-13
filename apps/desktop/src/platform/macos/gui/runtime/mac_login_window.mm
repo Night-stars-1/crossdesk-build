@@ -14,6 +14,7 @@
 #include <chrono>
 #include <cstdlib>
 #include <filesystem>
+#include <string_view>
 #include <thread>
 
 namespace crossdesk {
@@ -73,8 +74,8 @@ bool OwnedPath(const std::filesystem::path& path, bool directory = false) {
 }
 }  // namespace
 
-// launchd starts this job only in LoginWindow. The installer arranges the
-// switch to the console owner's uid before launching any CrossDesk code.
+// The LoginWindow launcher drops privileges and replaces itself with the app.
+// main checks the effective and real IDs independently of the launcher.
 // Exit successfully on disabled/incomplete setups so launchd doesn't retry.
 int GuiApplication::RunMacLoginWindow() {
   using namespace std::chrono_literals;
@@ -105,6 +106,11 @@ int GuiApplication::RunMacLoginWindow() {
   exec_log_path_ = path_manager_->GetLogPath() / "loginwindow";
   dll_log_path_ = exec_log_path_.string();
   InitializeLogger();
+  // The environment marker is diagnostic only. Never use it for admission.
+  const char* launcher = std::getenv("CROSSDESK_LOGIN_LAUNCHER");
+  LOG_INFO("LoginWindow: launcher={} parent_launchd={} unprivileged={}",
+           launcher && std::string_view(launcher) == "bound-user" ? "native" : "legacy",
+           getppid() == 1, getuid() >= 500 && geteuid() == getuid());
   if (!OwnedPath(cache, true) || !OwnedPath(cache / "config.ini") ||
       !OwnedPath(cache / "secure_cache_v3.enc") || !OwnedPath(config, true) ||
       !OwnedPath(trusted, true) || !OwnedPath(trusted / "identity.json") ||

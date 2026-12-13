@@ -28,7 +28,9 @@
 grep -E 'Build identity:|LoginWindow:|Remote pointer input received|Remote input result:|Mouse command skipped' "$HOME/Library/Logs/CrossDesk/loginwindow/crossdesk.log" | tail -n 25
 ```
 
-看最近一次 `LoginWindow: starting` 之后的记录。`post_events=false` 表示这个会话没有通过系统的事件发送权限检查。`input received, queued=true` 表示输入已到达并进入队列。`event submitted` 表示应用已向 macOS 提交事件，登录界面是否响应仍需看实际画面。诊断只记录各阶段的首次状态，不包含按键内容和指针坐标。
+从最近一次 `Build identity` 开始看。`launcher=native parent_launchd=true unprivileged=true` 表示本次使用了新启动器，CrossDesk 的父进程为 launchd，程序已切换到普通用户。启动器位于 `/Library/PrivilegedHelperTools/cn.crossdesk.loginwindow-launcher`，切换账户后由 CrossDesk 替换，不会常驻。覆盖安装时保留原先绑定的本地账户。
+
+`post_events=false` 表示这个会话没有通过系统的事件发送权限检查。`input received, queued=true` 表示输入已到达并进入队列。`event submitted` 表示应用已向 macOS 提交事件，登录界面是否响应仍需看实际画面。诊断只记录各阶段的首次状态，不包含按键内容和指针坐标。
 
 如果日志包含 `Quartz session`，可从 `on_console` 判断应用所在的图形会话是否在本机控制台。指针停下后，`pointer feedback` 中的 `moved` 表示 Mac 上的指针位置是否有明显变化，`at_target` 表示是否接近远端请求的位置。在原地点击或连续移动时可能没有这条记录。这个检查无法确认按钮点击和键盘输入是否生效。
 
@@ -157,6 +159,8 @@ CrossDesk 会自动选择可用的采集方式，并尝试使用随 Windows 安�
 ### Repair macOS permissions
 
 If only the login window ignores input and the desktop works after sign-in, leave the desktop permissions in place. Turn off view-only mode, move the pointer a visible distance and pause for a second. Click the account icon or press Tab and check for a focus change on the Mac. Android may display a moving pointer even when the Mac cursor stays still. After signing in locally, check the latest session in `~/Library/Logs/CrossDesk/loginwindow/crossdesk.log`. You do not need to share a password or a full log.
+
+`launcher=native parent_launchd=true unprivileged=true` indicates that the new launcher switched to a regular account and the app has launchd as its parent. The app replaces the launcher at `/Library/PrivilegedHelperTools/cn.crossdesk.loginwindow-launcher` in memory. Updates retain the original account binding.
 
 `post_events=false` means the login session did not pass the event posting permission check. `input received, queued=true` confirms that the host queued an input event. `event submitted` indicates submission to macOS. Check the screen for an actual response. These diagnostics omit keystrokes and pointer coordinates.
 

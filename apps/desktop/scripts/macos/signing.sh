@@ -54,6 +54,40 @@ if [[ -n "${CROSSDESK_MACOS_INSTALLER_IDENTITY:-}" ]]; then
     fi
 fi
 
+LOGIN_LAUNCHER_ID=cn.crossdesk.loginwindow-launcher
+
+verify_login_launcher() {
+    local file="$1" arch="$2" requirement="identifier \"$LOGIN_LAUNCHER_ID\""
+    if [[ ! -f "$file" || ! -x "$file" || -L "$file" || -u "$file" || -g "$file" ]]; then
+        echo "Invalid login user launcher: $file" >&2
+        return 1
+    fi
+    lipo "$file" -verify_arch "$arch"
+    if [[ "$SIGNING_MODE" == self-signed ]]; then
+        requirement+=" and $CERT_REQUIREMENT"
+    elif [[ "$SIGNING_MODE" == developer-id ]]; then
+        local team="${SIGN_IDENTITY##* (}"
+        requirement+=" and anchor apple generic and certificate leaf[subject.OU] = \"${team%)}\""
+    fi
+    codesign --verify --strict --all-architectures -R="$requirement" "$file"
+    if ! otool -L "$file" | awk '
+        NR > 1 && $1 != "/usr/lib/libSystem.B.dylib" { unexpected = 1 }
+        END { exit(NR == 2 && !unexpected ? 0 : 1) }'; then
+        echo "Login user launcher must link only libSystem." >&2
+        return 1
+    fi
+    echo "Verified signed login user launcher ($arch, libSystem only)"
+}
+
+verify_packaged_login_launcher() {
+    local file="$1" arch="$2" digest
+    verify_login_launcher "$file" "$arch"
+    digest="$(/usr/bin/shasum -a 256 "$file" | /usr/bin/awk '{print $1}')"
+    [[ "$digest" =~ ^[0-9a-f]{64}$ ]]
+    /bin/bash -n "${file%/*}/postinstall"
+    /usr/bin/grep -Fq "'$digest'" "${file%/*}/postinstall"
+}
+
 configure_installer_signing() {
     if [[ ( "$SIGNING_MODE" == developer-id || -n "${CROSSDESK_MACOS_NOTARY_PROFILE:-}" ) &&
           -z "${CROSSDESK_MACOS_INSTALLER_IDENTITY:-}" ]]; then

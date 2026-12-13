@@ -504,9 +504,17 @@ jobs:
           fi
 
           ./apps/desktop/scripts/macos/verify_app.sh "${APP_PATH}" "${{ matrix.binary_arch }}" "${EXPECTED_MACOS_SDK}"
+          source ./apps/desktop/scripts/macos/signing.sh
+          LAUNCHER="$(find "${VERIFY_DIR}/expanded" -type f -name "$LOGIN_LAUNCHER_ID" -print -quit)"
+          verify_packaged_login_launcher "$LAUNCHER" "${{ matrix.binary_arch }}"
           if [[ "$MACOS_SIGNING_MODE" == self-signed ]]; then
             DRIVER="$(find "${VERIFY_DIR}/expanded" -type d -name 'CrossDeskMicrophone.driver' -print -quit)"
             codesign --verify --strict --all-architectures -R="certificate leaf = H\"${CROSSDESK_MACOS_SELF_SIGNED_SHA1}\"" "$DRIVER"
+            # Test only the verified launcher's account switch on this disposable
+            # runner. The check exits without loading CrossDesk or adding a job.
+            if [[ "$RUNNER_ENVIRONMENT" == github-hosted ]]; then
+              sudo -n -- "$LAUNCHER" --check-user "#$(id -u)"
+            fi
           fi
 
           # Exercise the shipped binary and its launchd handoff without
@@ -603,6 +611,7 @@ jobs:
           MACOS_SIGNING_MODE: self-signed
           CROSSDESK_MACOS_SELF_SIGNED_SHA1: ${{ vars.MACOS_SELF_SIGNED_SHA1 }}
         run: |
+          source ./apps/desktop/scripts/macos/signing.sh
           for arch in arm64 x64; do
             name="crossdesk-macos-${arch}-${VERSION}"
             dir="packages/${name}"
@@ -611,9 +620,14 @@ jobs:
             binary_arch="$arch"
             if [[ "$arch" == x64 ]]; then binary_arch=x86_64; fi
             ./apps/desktop/scripts/macos/verify_app.sh "$app" "$binary_arch"
+            launcher="$(find "${dir}/expanded" -type f -name "$LOGIN_LAUNCHER_ID" -print -quit)"
+            verify_packaged_login_launcher "$launcher" "$binary_arch"
+            codesign --display -r - "$launcher" 2>&1 | sed -n 's/^designated => //p' > "${arch}.launcher.requirement"
+            test -s "${arch}.launcher.requirement"
             codesign --display -r - "$app" 2>&1 | sed -n 's/^designated => //p' > "${arch}.requirement"
           done
           diff -u arm64.requirement x64.requirement
+          diff -u arm64.launcher.requirement x64.launcher.requirement
 
   # Android (also available as a standalone workflow)
   build-android:
