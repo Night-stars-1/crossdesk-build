@@ -20,7 +20,10 @@ fi
 
 # An update may run while a different account is on the console. Retain
 # the previous binding and respect the original user's autostart preference.
+# Both the regular job and the 1.7.10-5 test launcher put #uid at index 4.
 first_install=true
+retired=/Library/PrivilegedHelperTools/cn.crossdesk.loginwindow-launcher
+previous_program=""
 if [[ -e "$agent" || -L "$agent" ]]; then
     if [[ -L "$agent" || ! -f "$agent" ||
           "$(/usr/bin/stat -f '%u:%Lp' "$agent")" != 0:[0-7][0145][0145] ]]; then
@@ -29,6 +32,7 @@ if [[ -e "$agent" || -L "$agent" ]]; then
     fi
     binding="$(/usr/libexec/PlistBuddy -c 'Print :ProgramArguments:4' "$agent")"
     [[ "$binding" =~ ^#[0-9]+$ ]] || exit 1
+    previous_program="$(/usr/libexec/PlistBuddy -c 'Print :ProgramArguments:0' "$agent")"
     host_uid="${binding#\#}"
     first_install=false
 else
@@ -55,39 +59,10 @@ if [[ "$local_host" != true ]]; then
     exit 0
 fi
 
-# Install the signed, one-shot account switcher from the installer itself.
-# The launchd entry must never run code from the replaceable .app as root.
-helper_dir=/Library/PrivilegedHelperTools
-helper_name=cn.crossdesk.loginwindow-launcher
-helper="$helper_dir/$helper_name"
-source_helper="$(/usr/bin/dirname "$0")/$helper_name"
-if [[ ! -e "$helper_dir" && ! -L "$helper_dir" ]]; then
-    /usr/bin/install -d -o root -g wheel -m 0755 "$helper_dir"
-fi
-if [[ -L "$helper_dir" || ! -d "$helper_dir" ||
-      "$(/usr/bin/stat -f '%u:%Lp' "$helper_dir")" != 0:[0-7][0145][0145] ||
-      -L "$helper" || ( -e "$helper" && ! -f "$helper" ) ||
-      ! -f "$source_helper" || -L "$source_helper" ]]; then
-    echo "Cannot safely install the CrossDesk login user launcher." >&2
-    exit 1
-fi
-
+# The login window launches agents as root. Drop privileges before executing
+# any application code, and never copy remote access credentials into the plist.
 temporary="$(/usr/bin/mktemp "$agent_dir/.cn.crossdesk.loginwindow.XXXXXX")"
-helper_tmp=""
-trap '/bin/rm -f "$temporary"; if [[ -n "$helper_tmp" ]]; then /bin/rm -f "$helper_tmp"; fi' EXIT
-helper_tmp="$(/usr/bin/mktemp "$helper_dir/.cn.crossdesk.loginwindow-launcher.XXXXXX")"
-/usr/bin/install -o root -g wheel -m 0755 "$source_helper" "$helper_tmp"
-if [[ "$(/usr/bin/shasum -a 256 "$helper_tmp" | /usr/bin/awk '{print $1}')" != '@CROSSDESK_LAUNCHER_SHA256@' ]]; then
-    echo "The CrossDesk login user launcher does not match this installer." >&2
-    exit 1
-fi
-/usr/bin/codesign --verify --strict -R="identifier \"$helper_name\"" "$helper_tmp"
-# Exercise the actual account change before replacing a working job. This
-# option exits before loading the app or opening its profile.
-"$helper_tmp" --check-user "#$host_uid"
-
-# Keep the binding at ProgramArguments[4] so earlier installers also retain
-# the same user when rolling back. No command or path is supplied by the app.
+trap '/bin/rm -f "$temporary"' EXIT
 /bin/cat > "$temporary" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -98,11 +73,14 @@ fi
     <key>LimitLoadToSessionType</key><string>LoginWindow</string>
     <key>ProgramArguments</key>
     <array>
-        <string>$helper</string>
-        <string>--session</string>
-        <string>LoginWindow</string>
-        <string>--user</string>
+        <string>/usr/bin/sudo</string>
+        <string>-n</string>
+        <string>-H</string>
+        <string>-u</string>
         <string>#$host_uid</string>
+        <string>--</string>
+        <string>$executable</string>
+        <string>--macos-login-window</string>
     </array>
     <key>RunAtLoad</key><true/>
     <key>KeepAlive</key>
@@ -118,5 +96,18 @@ EOF
 if [[ "$first_install" == true ]]; then
     /usr/bin/sudo -n -H -u "#$host_uid" -- "$executable" --macos-prepare-login-host
 fi
-/bin/mv -f "$helper_tmp" "$helper"
 /bin/mv -f "$temporary" "$agent"
+
+# Retire only a known test build, and only after replacing its job. Leave
+# unrelated files and other builds alone even if they share the same name.
+if [[ "$previous_program" == "$retired" && -f "$retired" && ! -L "$retired" &&
+      ! -L "${retired%/*}" &&
+      "$(/usr/bin/stat -f '%u:%Lp' "${retired%/*}")" == 0:[0-7][0145][0145] &&
+      "$(/usr/bin/stat -f '%u:%g:%Lp:%l' "$retired")" == 0:0:755:1 ]]; then
+    case "$(/usr/bin/shasum -a 256 "$retired" | /usr/bin/awk '{print $1}')" in
+        6c3959595cf258dea25ddc9f0c6b860836586bc5d64a9c510b2a4d9a36dd8767|\
+        ccd9584324d1df9080980f9e04654ce8cd044b62ad9f1eb6c221c899a7096f3f)
+            /bin/rm -f "$retired" || echo "Could not remove the unused test launcher." >&2
+            ;;
+    esac
+fi

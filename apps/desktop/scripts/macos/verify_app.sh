@@ -27,21 +27,6 @@ if ! lipo "$APP_EXECUTABLE" -verify_arch "$EXPECTED_ARCH" >/dev/null 2>&1; then
     exit 1
 fi
 
-# Check the final executable, after linking, stripping and packaging. A
-# LoginWindow launch agent plist alone does not describe the Mach-O image.
-if ! otool -arch "$EXPECTED_ARCH" -l "$APP_EXECUTABLE" | awk '
-    $1 == "Section" { section = 1; marker = 0; next }
-    section && $1 == "sectname" { marker = ($2 == "__cgpreloginapp"); next }
-    section && $1 == "segname" {
-        if (marker && $2 == "__CGPreLoginApp") found = 1
-        section = 0
-    }
-    END { exit(found ? 0 : 1) }'; then
-    echo "Missing LoginWindow application section ($EXPECTED_ARCH)" >&2
-    exit 1
-fi
-echo "Verified LoginWindow application section ($EXPECTED_ARCH)"
-
 if ! otool -l "$APP_EXECUTABLE" | awk '
     $1 == "cmd" { in_rpath = ($2 == "LC_RPATH"); next }
     in_rpath && $1 == "path" && $2 == "@executable_path/../Frameworks" { found = 1 }

@@ -55,8 +55,10 @@
 
 #ifdef __APPLE__
 #include <CoreGraphics/CGSession.h>
+#include <os/log.h>
 #include <unistd.h>
 
+#include "build_identity.h"
 #include "platform/macos/runtime_daemon.h"
 #include "platform/macos/privacy/privacy_display_off.h"
 
@@ -383,7 +385,13 @@ int main(int argc, char* argv[]) {
         crossdesk::platform::EnableAutostart("CrossDesk", executable) ? 0 : 1;
   }
   if (argc == 2 && std::strcmp(argv[1], "--macos-login-window") == 0) {
-    if (getuid() < 500 || geteuid() != getuid()) return 1;
+    // The profile and its log directory have not been validated yet.
+    os_log(OS_LOG_DEFAULT, "CrossDesk LoginWindow: entered main build=%{public}s",
+           crossdesk::GetBuildIdentity().crossdesk_revision);
+    if (getuid() < 500 || geteuid() != getuid()) {
+      os_log_error(OS_LOG_DEFAULT, "CrossDesk LoginWindow: invalid account");
+      return 1;
+    }
     crossdesk::Render render;
     return render.RunMacLoginWindow();
   }

@@ -5,6 +5,7 @@
 
 #include <SDL3/SDL.h>
 #import <Foundation/Foundation.h>
+#include <os/log.h>
 #include <pwd.h>
 #include <signal.h>
 #include <sys/stat.h>
@@ -12,29 +13,30 @@
 
 #include <atomic>
 #include <chrono>
+#include <cstdio>
 #include <cstdlib>
 #include <filesystem>
-#include <string_view>
 #include <thread>
 
 namespace crossdesk {
 namespace {
-// This executable also runs as a LoginWindow agent. Declare that role in
-// the signed Mach-O image, as in Apple's IOHIDFamily pre-login targets.
-// The agent still runs as the bound user and checks session and TCC access.
-[[gnu::used, gnu::section("__CGPreLoginApp,__cgpreloginapp")]]
-constexpr char kLoginWindowApplication = 0;
-
 std::atomic<bool> terminating{false};
 static_assert(std::atomic<bool>::is_always_lock_free);
 
 void EndLoginSession(int) { terminating.store(true, std::memory_order_relaxed); }
 
+enum class ConsoleState { kUnavailable, kLoginWindow, kSignedIn };
+
+ConsoleState ReadConsoleState() {
+  struct stat console {};
+  if (stat("/dev/console", &console) != 0 || !S_ISCHR(console.st_mode))
+    return ConsoleState::kUnavailable;
+  return console.st_uid == 0 ? ConsoleState::kLoginWindow : ConsoleState::kSignedIn;
+}
+
 bool AtLoginWindow() {
   if (terminating.load(std::memory_order_relaxed)) return false;
-  struct stat console {};
-  if (stat("/dev/console", &console) == 0 && S_ISCHR(console.st_mode) &&
-      console.st_uid == 0) return true;
+  if (ReadConsoleState() == ConsoleState::kLoginWindow) return true;
   // Never resume a connection from the previous login session.
   terminating.store(true, std::memory_order_relaxed);
   return false;
@@ -74,27 +76,50 @@ bool OwnedPath(const std::filesystem::path& path, bool directory = false) {
 }
 }  // namespace
 
-// The LoginWindow launcher drops privileges and replaces itself with the app.
-// main checks the effective and real IDs independently of the launcher.
+// launchd starts this job only in LoginWindow. The installer arranges the
+// switch to the console owner's uid before launching any CrossDesk code.
 // Exit successfully on disabled/incomplete setups so launchd doesn't retry.
 int GuiApplication::RunMacLoginWindow() {
   using namespace std::chrono_literals;
   using Clock = std::chrono::steady_clock;
   signal(SIGTERM, EndLoginSession);
   signal(SIGINT, EndLoginSession);
-  if (!AtLoginWindow()) return 0;
+  // A failed lookup during boot must not look like a successful sign-in
+  // to launchd. Only the startup path requests a throttled retry.
+  if (terminating.load(std::memory_order_relaxed)) return 0;
+  const auto console = ReadConsoleState();
+  if (console == ConsoleState::kUnavailable) {
+    os_log_error(OS_LOG_DEFAULT, "CrossDesk LoginWindow: console unavailable, retrying");
+    return 1;
+  }
+  if (console == ConsoleState::kSignedIn) {
+    os_log(OS_LOG_DEFAULT, "CrossDesk LoginWindow: console already in use");
+    std::fputs("CrossDesk LoginWindow: console already in use\n", stderr);
+    return 0;
+  }
   const auto* user = getpwuid(getuid());
+  if (!user || !user->pw_dir) {
+    os_log_error(OS_LOG_DEFAULT, "CrossDesk LoginWindow: account lookup failed, retrying");
+    return 1;
+  }
   const char* home = std::getenv("HOME");
-  if (!user || !user->pw_dir || !home || *home != '/' ||
-      std::filesystem::path(home) != user->pw_dir) return 0;
+  if (!home || *home != '/' || std::filesystem::path(home) != user->pw_dir) {
+    os_log_error(OS_LOG_DEFAULT, "CrossDesk LoginWindow: account home mismatch");
+    return 0;
+  }
   umask(0077);
   unsetenv("XDG_CACHE_HOME");
   unsetenv("XDG_CONFIG_HOME");
 
   platform::SingleInstanceGuard client;
   std::string error;
-  if (client.TryAcquire(platform::InstanceRole::kClient, error) !=
-      platform::InstanceResult::kAcquired) return 1;
+  const auto result = client.TryAcquire(platform::InstanceRole::kClient, error);
+  if (result != platform::InstanceResult::kAcquired) {
+    os_log_error(OS_LOG_DEFAULT, "CrossDesk LoginWindow: client lock failed, busy=%d",
+                 result == platform::InstanceResult::kAlreadyRunning);
+    return 1;
+  }
+  if (!AtLoginWindow()) return 0;
   LoginWindowHandoff handoff;
 
   unattended_host_ = true;
@@ -106,11 +131,7 @@ int GuiApplication::RunMacLoginWindow() {
   exec_log_path_ = path_manager_->GetLogPath() / "loginwindow";
   dll_log_path_ = exec_log_path_.string();
   InitializeLogger();
-  // The environment marker is diagnostic only. Never use it for admission.
-  const char* launcher = std::getenv("CROSSDESK_LOGIN_LAUNCHER");
-  LOG_INFO("LoginWindow: launcher={} parent_launchd={} unprivileged={}",
-           launcher && std::string_view(launcher) == "bound-user" ? "native" : "legacy",
-           getppid() == 1, getuid() >= 500 && geteuid() == getuid());
+  LOG_INFO("LoginWindow: bound account ready, client lock acquired");
   if (!OwnedPath(cache, true) || !OwnedPath(cache / "config.ini") ||
       !OwnedPath(cache / "secure_cache_v3.enc") || !OwnedPath(config, true) ||
       !OwnedPath(trusted, true) || !OwnedPath(trusted / "identity.json") ||

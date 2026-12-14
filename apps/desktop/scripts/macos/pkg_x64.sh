@@ -112,7 +112,7 @@ find "${APP_BUNDLE}" -name '._*' -delete
 echo ".app created successfully."
 
 mkdir -p build_pkg_scripts
-bash "${SCRIPT_DIR}/stage_login_launcher.sh" "${BINARY_ARCH}" build_pkg_scripts
+install -m 0755 "${SCRIPT_DIR}/autostart_postinstall.sh" build_pkg_scripts/postinstall
 if [[ "$SIGNING_MODE" == developer-id ]]; then
     install -m 0755 "${SCRIPT_DIR}/tcc_migration_preinstall.sh" build_pkg_scripts/preinstall
 fi
@@ -146,7 +146,6 @@ cat > build_pkg_resources/welcome.html <<EOF
     <h1>欢迎安装 ${INSTALLER_TITLE}</h1>
     <p>CrossDesk 需要 macOS ${MACOS_MIN_VERSION} 或更高版本，将安装到“应用程序”文件夹。</p>
     <p>首次安装会为当前登录的本地用户开启“开机自启”。完成系统授权并配置好远程访问后，可在 Mac 重启后的登录窗口连接。文件保险箱（FileVault）须先解锁。关闭 CrossDesk 设置中的“开机自启”即可停用登录前访问。</p>
-    <p>安装包会安装一个登录窗口启动器。它只负责切换到绑定的本地账户并启动 CrossDesk，随后由该账户运行 CrossDesk。</p>
     <p>安装包自带虚拟麦克风。要在这台 Mac 上使用控制端的麦克风，请在会议或录音应用中选择 CrossDesk Microphone。</p>
     <p>首次启动时，CrossDesk 会引导你在系统设置中授予必要权限，包括辅助功能、录屏与系统录音等。</p>
     <p>${PERMISSION_NOTICE}</p>
