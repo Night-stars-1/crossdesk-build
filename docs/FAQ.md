@@ -22,7 +22,18 @@
 
 ## macOS 有连接但黑屏，或无法操作键鼠
 
-**开机时设备离线，本机登录后正常**。如果装过 1.7.10-5 测试包，请退出应用，用新版完整的 `.pkg` 覆盖安装。只替换 `.app` 会保留旧的系统启动项。安装时会保留原先绑定的账户。确认该账户启用了“开机自启”。可以在重启前检查启动项的第一项，预期为 `/usr/bin/sudo`。
+**开机时设备离线，本机登录后正常**。本机登录后可以先运行下面的只读检查。它不会更改开机自启、系统权限或设备配置，也不会上传报告。旧版安装包可以使用[同一个脚本](../apps/desktop/scripts/macos/login_status.sh)，下载后用 `/bin/bash` 运行。
+
+```sh
+/bin/bash /Applications/CrossDesk.app/Contents/Resources/login_status.sh
+```
+
+- `agent=old-launcher` 表示仍在使用 1.7.10-5 的启动器。`job_written=after-boot` 表示启动项在本次开机后更新，之前的日志无法验证最新安装。
+- `binding=other` 表示启动项绑定了另一个本地账户。请在原账户下检查开机自启和该账户的日志。
+- `app_log=no-build-this-boot` 表示本次启动缺少应用版本记录。请结合 `last_early_event` 判断应用是否进入主程序。
+- `last_stage=peer-ready` 表示网络组件已初始化。`online=1` 表示本次开机至少连接过一次信令服务器。`controller=1` 表示至少有一个获准的控制端连入。它们都不代表此刻仍然在线。
+
+如果装过 1.7.10-5 测试包，请退出应用，用新版完整的 `.pkg` 覆盖安装。只替换 `.app` 会保留旧的系统启动项。安装时会保留原先绑定的账户。确认该账户启用了“开机自启”。可以在重启前检查启动项的第一项，预期为 `/usr/bin/sudo`。
 
 ```sh
 /usr/bin/plutil -extract ProgramArguments.0 raw -o - /Library/LaunchAgents/cn.crossdesk.loginwindow.plist
@@ -167,6 +178,8 @@ CrossDesk 会自动选择可用的采集方式，并尝试使用随 Windows 安�
 | iOS artifact cannot be installed directly | Install from the [App Store](https://apps.apple.com/app/id6828859211), or sign the unsigned build yourself. See [iOS installation](../apps/ios/README.md). |
 
 ### Repair macOS permissions
+
+After local sign-in, run `/bin/bash /Applications/CrossDesk.app/Contents/Resources/login_status.sh` to check the installed job and recent startup. For older builds, download the [standalone script](../apps/desktop/scripts/macos/login_status.sh) and run it with `/bin/bash`. It reads local status and prints a short summary without uploading data. `binding=other` means the launch job belongs to another account. `online=1` and `controller=1` indicate events observed at least once since boot. They do not indicate current availability.
 
 If the Mac appears offline until local sign-in after installing the 1.7.10-5 test build, quit CrossDesk and install the full updated `.pkg`. Replacing only the app leaves the old system launch job in place. The installer retains the bound account. Check that autostart is enabled for that account. The first command below should print `/usr/bin/sudo`. If there is no new login-window log after reboot, the second command checks early startup messages from the current boot.
 

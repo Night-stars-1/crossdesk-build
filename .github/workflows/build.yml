@@ -532,6 +532,10 @@ jobs:
             HOME="${PROFILE}" "${BIN}" --macos-login-window
           fi
           [[ ! -e "${PROFILE}/.cache/CrossDesk/secure_cache_v3.enc" ]]
+          STATUS_SCRIPT="${APP_PATH}/Contents/Resources/login_status.sh"
+          cmp ./apps/desktop/scripts/macos/login_status.sh "$STATUS_SCRIPT"
+          /bin/bash "$STATUS_SCRIPT" "$APP_PATH" | tee "${VERIFY_DIR}/status.log"
+          grep -Fq "CrossDesk=${VERSION_NUM} signature=valid" "${VERIFY_DIR}/status.log"
 
       - name: Notarize and staple macOS installer
         id: macos_notarization

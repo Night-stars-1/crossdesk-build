@@ -336,7 +336,32 @@ void PeerEventHandler::OnSignalStatus(MiniRtcSignalStatus status, const char* us
   std::string client_id(user_id, user_id_size);
   if (handler->viewer_target_.empty() && client_id == runtime->client_id_) {
     runtime->announcements_.SetConnected(status == MiniRtcSignalStatus::MiniRtcSignalConnected);
+    const bool log_transition = runtime->IsMacLoginWindowHost() &&
+                                runtime->signal_status_.load() != status;
     runtime->signal_status_ = status;
+    if (log_transition) {
+      // Report the connection phase without endpoints, identities or messages.
+      switch (status) {
+        case MiniRtcSignalFailed:
+          LOG_WARN("LoginWindow: signaling failed");
+          break;
+        case MiniRtcSignalClosed:
+        case MiniRtcSignalServerClosed:
+          LOG_INFO("LoginWindow: signaling closed");
+          break;
+        case MiniRtcSignalReconnecting:
+          LOG_INFO("LoginWindow: signaling reconnecting");
+          break;
+        case MiniRtcSignalServerRestarting:
+          LOG_INFO("LoginWindow: signaling server restarting");
+          break;
+        case MiniRtcSignalTlsCertError:
+          LOG_WARN("LoginWindow: signaling TLS certificate rejected");
+          break;
+        default:
+          break;
+      }
+    }
     runtime->device_presence_cache_.SetSignalConnected(
         status == MiniRtcSignalStatus::MiniRtcSignalConnected);
     if (MiniRtcSignalStatus::MiniRtcSignalConnecting == status) {

@@ -141,12 +141,27 @@ int GuiApplication::RunMacLoginWindow() {
   }
   config_center_ = std::make_unique<ConfigCenter>(
       (cache / "config.ini").string(), ConfigCenter::LoadMode::ReadOnly);
-  if (!config_center_->HasLoginHostSettings() || !settings_.LoadExistingHost()) {
-    LOG_INFO("LoginWindow: autostart or ID access disabled, or profile incomplete");
+  if (!config_center_->IsEnableAutostart()) {
+    LOG_INFO("LoginWindow: autostart disabled");
+    return 0;
+  }
+  if (!IdConnectionsAllowed()) {
+    LOG_INFO("LoginWindow: ID access disabled");
+    return 0;
+  }
+  if (!config_center_->HasLoginHostSettings()) {
+    LOG_WARN("LoginWindow: host settings incomplete");
+    return 0;
+  }
+  if (!settings_.LoadExistingHost()) {
+    LOG_WARN("LoginWindow: saved host not available");
     return 0;
   }
   InitializeTrustedDevices(trusted);
-  if (!trusted_devices_) return 0;
+  if (!trusted_devices_) {
+    LOG_WARN("LoginWindow: trusted devices unavailable");
+    return 0;
+  }
   if (!SDL_Init(SDL_INIT_EVENTS)) {
     LOG_ERROR("LoginWindow: SDL event initialization failed: {}", SDL_GetError());
     return 1;
@@ -160,13 +175,17 @@ int GuiApplication::RunMacLoginWindow() {
   devices_.Initialize();
   Clock::time_point next_attempt{}, next_check{};
   bool retry_permissions = false;
+  bool setup_failed = false;
   LOG_INFO("LoginWindow: starting ID host with existing device identity and key events");
   while (AtLoginWindow()) {
     @autoreleasepool {
       const auto now = Clock::now();
       if (now >= next_check) {
         next_check = now + 3s;
-        if (!config_center_->IsEnableAutostart()) break;
+        if (!config_center_->IsEnableAutostart()) {
+          LOG_INFO("LoginWindow: autostart disabled");
+          break;
+        }
         const bool screen = CheckScreenRecordingPermission();
         const bool input = CheckAccessibilityPermission();
         mac_login_input_->RefreshAccess(input);
@@ -178,10 +197,21 @@ int GuiApplication::RunMacLoginWindow() {
         }
       }
       HandleSessionCleanup();
-      if (!peer_ && now >= next_attempt && IdConnectionsAllowed()) {
+      if (!peer_ && now >= next_attempt && IdConnectionsAllowed() &&
+          !connection_peer_cleanup_.valid()) {
         next_attempt = now + 3s;
-        if (CreateConnectionPeer() != 0) CloseConnectionPeer();
+        if (CreateConnectionPeer() != 0) {
+          if (!setup_failed) LOG_WARN("LoginWindow: peer setup failed, retrying");
+          setup_failed = true;
+          CloseConnectionPeer();
+        } else if (peer_) {
+          setup_failed = false;
+        }
       }
+      // An initialized peer can stall before the transport schedules a retry.
+      // Share the desktop's timeout and its TLS, rejection and backoff guards.
+      if (!AtLoginWindow()) break;
+      TickSignalReconnect();
       TickControllerTrust();
       devices_.UpdateInteractions();
       mac_login_input_->CheckPointerPosition();
